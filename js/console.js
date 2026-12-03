@@ -1,11 +1,11 @@
-/* MotionLab console (1.61) — a READ-ONLY window into the running
-   world: an event log (impacts, sleep/wake, emitter spawns, app
-   system lines) plus live solver readouts. The Impulse backend
-   exposes counters no external engine can offer (wake-touch gate
-   firings, pre-wake firings, sleep/wake tallies) via the 1.13.0
-   observability surface (world.stats / world.onEvent); on the
-   Matter backend those readouts show — and the log carries the
-   app-level lines only.
+/* MotionLab console (1.61) — a window into the running world: an
+   event log (impacts, sleep/wake, emitter spawns, app system lines),
+   live solver readouts, and since 1.73 a command line. The Impulse
+   backend exposes counters no external engine can offer (wake-touch
+   gate firings, pre-wake firings, sleep/wake tallies) via the 1.13.0
+   observability surface (world.stats / world.onEvent); on the Matter
+   backend those readouts show — and the log carries the app-level
+   lines only.
  *
  * 1.63 (Ryan's field feedback): the drawer no longer restores its
  * open state (it "spread open by itself" and ate the lab view), all
@@ -27,7 +27,16 @@
  * events can arrive dozens of times per second (a pile falling
  * asleep), so sleep/wake/spawn events are batched over a short
  * window and summarized; impacts are already strongest-only per
- * substep from the engine and are capped per flush. */
+ * substep from the engine and are capped per flush.
+ *
+ * 1.73 (Ryan approved the v1 he had deferred at 1.66): a command
+ * line at the bottom of the drawer. Deliberately small — four
+ * commands that only call the operations the toolbar and the
+ * property panel already use, so nothing here reaches into engine
+ * internals. parseConsoleCommand is the pure, DOM-free parser
+ * (unit-tested); the app hands in the executor via deps.onCommand
+ * and owns every world mutation. Command lines get their own
+ * `cmd` category so they can be filtered like any other line. */
 
 export class ConsoleLog {
   constructor(cap = 300) {
@@ -74,6 +83,7 @@ const CATEGORIES = [
   ['sleep', 'console.filterSleep'],
   ['spawn', 'console.filterSpawn'],
   ['system', 'console.filterSystem'],
+  ['cmd', 'console.filterCmd'],
 ];
 
 const TAG_KEYS = {
@@ -81,6 +91,7 @@ const TAG_KEYS = {
   sleep: 'console.filterSleep',
   spawn: 'console.filterSpawn',
   system: 'console.filterSystem',
+  cmd: 'console.filterCmd',
 };
 
 const STAT_FIELDS = [
@@ -96,11 +107,115 @@ const STAT_FIELDS = [
   ['spawns', 'console.statSpawns', (s) => s.spawns],
 ];
 
+/* ---------------- command line parser (1.73) ----------------
+ * Pure and DOM-free so run-tests.mjs can hammer it. Returns
+ *   { cmd, args }            on success
+ *   { error, params? }       on failure — `error` is an i18n key,
+ *                            never a sentence, so no UI text is
+ *                            hardcoded here.
+ * Only the four v1 commands exist; anything else is an error. Numbers
+ * go through Number() and must be finite (NaN / Infinity / missing all
+ * fail). Coordinates are clamped to the stage here — not in the
+ * executor — so the clamp is unit-testable. */
+
+export const CMD_STAGE_W = 1280;
+export const CMD_STAGE_H = 540;
+export const CMD_DEFAULT_X = 640;
+export const CMD_DEFAULT_Y = 200;
+export const CMD_DEFAULT_RADIUS = 20;
+export const CMD_DEFAULT_SIZE = 60;
+export const CMD_NAMES = ['help', 'spawn', 'gravity', 'bodies'];
+
+/* Mirrors the five presets in app.js onGravityPreset (earth/moon/
+ * jupiter/zero/side); 'zero' is expressed as gravity off, which is
+ * what that preset does. */
+export const GRAVITY_PRESETS = {
+  earth: [0, 1],
+  moon: [0, 0.17],
+  jupiter: [0, 2.5],
+  side: [1, 0],
+};
+
+const clampTo = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Number() or null — '' and non-finite values are rejected. */
+function toNumber(tok) {
+  const v = Number(tok);
+  return Number.isFinite(v) ? v : null;
+}
+
+export function parseConsoleCommand(text) {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (!raw) return { error: 'console.errEmpty' };
+  const tokens = raw.split(/\s+/);
+  const cmd = tokens[0].toLowerCase();
+  const rest = tokens.slice(1);
+
+  if (cmd === 'help' || cmd === 'bodies') {
+    if (rest.length) return { error: 'console.errTooMany', params: { cmd } };
+    return { cmd, args: {} };
+  }
+
+  if (cmd === 'spawn') {
+    if (!rest.length) return { error: 'console.errArgs', params: { cmd } };
+    const kind = rest[0].toLowerCase();
+    if (kind !== 'ball' && kind !== 'box') {
+      return { error: 'console.errSpawnKind', params: { kind: rest[0] } };
+    }
+    const nums = rest.slice(1);
+    if (nums.length > (kind === 'ball' ? 3 : 4)) return { error: 'console.errTooMany', params: { cmd } };
+    const vals = [];
+    for (const tok of nums) {
+      const v = toNumber(tok);
+      if (v === null) return { error: 'console.errNumber', params: { value: tok } };
+      vals.push(v);
+    }
+    // Coordinates default to the stage centre-top (640, 200); one
+    // coordinate keeps the other default.
+    const x = vals.length >= 1 ? clampTo(vals[0], 0, CMD_STAGE_W) : CMD_DEFAULT_X;
+    const y = vals.length >= 2 ? clampTo(vals[1], 0, CMD_STAGE_H) : CMD_DEFAULT_Y;
+    if (kind === 'ball') {
+      const radius = vals.length >= 3 ? vals[2] : CMD_DEFAULT_RADIUS;
+      if (radius < 1) return { error: 'console.errSize' };
+      return { cmd, args: { kind, x, y, radius } };
+    }
+    // A single size makes a square; the default is 60x60.
+    const w = vals.length >= 3 ? vals[2] : CMD_DEFAULT_SIZE;
+    const h = vals.length >= 4 ? vals[3] : w;
+    if (w < 1 || h < 1) return { error: 'console.errSize' };
+    return { cmd, args: { kind, x, y, width: w, height: h } };
+  }
+
+  if (cmd === 'gravity') {
+    if (rest.length === 1) {
+      const key = rest[0].toLowerCase();
+      if (key === 'off' || key === 'zero') return { cmd, args: { mode: 'off' } };
+      const preset = GRAVITY_PRESETS[key];
+      if (preset) return { cmd, args: { mode: 'preset', preset: key, x: preset[0], y: preset[1] } };
+      return { error: 'console.errGravityArg', params: { value: rest[0] } };
+    }
+    if (rest.length === 2) {
+      const x = toNumber(rest[0]);
+      if (x === null) return { error: 'console.errNumber', params: { value: rest[0] } };
+      const y = toNumber(rest[1]);
+      if (y === null) return { error: 'console.errNumber', params: { value: rest[1] } };
+      return { cmd, args: { mode: 'vector', x, y } };
+    }
+    if (rest.length > 2) return { error: 'console.errTooMany', params: { cmd } };
+    return { error: 'console.errArgs', params: { cmd } };
+  }
+
+  return { error: 'console.errUnknown', params: { cmd: tokens[0] } };
+}
+
 /** Mount the console drawer into `section` (an element with the
  *  static skeleton from index.html). deps: { world(): PhysicsWorld,
  *  getFps(): string, t(key, params?): string,
  *  onToggle?(open): called after the drawer opens/closes so the app
- *  can subscribe/unsubscribe the engine event stream (1.63) } */
+ *  can subscribe/unsubscribe the engine event stream (1.63),
+ *  onCommand?(parsed): runs a parsed command (1.73), returns
+ *  { key, params? } to log or { error, params? } — every world
+ *  mutation lives in the app, not here } */
 export function mountLabConsole(section, deps) {
   const { t } = deps;
   const log = new ConsoleLog(300);
@@ -259,6 +374,82 @@ export function mountLabConsole(section, deps) {
     render();
   }
 
+  // --- command line (1.73) ---
+  // The input row lives at the bottom of the drawer (index.html). The
+  // drawer stays the only console surface: no toolbar button was added.
+  const inputEl = section.querySelector('#consoleInput');
+  const commandHistory = [];
+  const HISTORY_MAX = 50;
+  let histIdx = -1;      // -1 = editing a fresh line
+  let histDraft = '';    // stashed text, restored when arrowing past the newest entry
+
+  /** Run one raw command line: echo it, parse it, execute it through
+   *  deps.onCommand, and log the outcome — always as `cmd` lines. Never
+   *  throws: a bad command is a log line, not an exception. */
+  function runCommand(text) {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return null;
+    log.push('cmd', '> ' + raw);
+    const parsed = parseConsoleCommand(raw);
+    if (!parsed.error && parsed.cmd === 'help') {
+      // help is pure presentation over the command set this module
+      // owns, so it is answered here instead of in the app.
+      log.push('cmd', t('console.helpTitle'));
+      for (const key of ['console.helpHelp', 'console.helpSpawn', 'console.helpGravity', 'console.helpBodies']) {
+        log.push('cmd', t(key));
+      }
+    } else {
+      let out;
+      if (parsed.error) {
+        out = parsed;
+      } else if (!deps.onCommand) {
+        out = { error: 'console.errFailed', params: { err: '—' } };
+      } else {
+        try {
+          out = deps.onCommand(parsed) || {};
+        } catch (err) {
+          out = { error: 'console.errFailed', params: { err: String((err && err.message) || err) } };
+        }
+      }
+      log.push('cmd', t(out.error || out.key, out.params || {}));
+    }
+    dirty = true;
+    render();
+    return parsed;
+  }
+
+  if (inputEl) {
+    inputEl.addEventListener('input', () => { histIdx = -1; });
+    inputEl.addEventListener('keydown', (e) => {
+      const caretToEnd = () => { try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch { /* no caret */ } };
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const text = inputEl.value;
+        inputEl.value = '';
+        histIdx = -1;
+        histDraft = '';
+        if (!text.trim()) return;
+        commandHistory.push(text.trim());
+        if (commandHistory.length > HISTORY_MAX) commandHistory.shift();
+        runCommand(text);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!commandHistory.length) return;
+        if (histIdx === -1) { histDraft = inputEl.value; histIdx = commandHistory.length; }
+        histIdx = Math.max(0, histIdx - 1);
+        inputEl.value = commandHistory[histIdx];
+        caretToEnd();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (histIdx === -1) return;
+        histIdx++;
+        if (histIdx >= commandHistory.length) { histIdx = -1; inputEl.value = histDraft; }
+        else inputEl.value = commandHistory[histIdx];
+        caretToEnd();
+      }
+    });
+  }
+
   // --- drag-to-resize (1.65): top-edge handle, vertical only.
   // Left/right stay pinned to the stage edges by CSS. The height
   // fraction (not the open state) is remembered between sessions.
@@ -335,5 +526,7 @@ export function mountLabConsole(section, deps) {
     toggle: () => setOpen(!open),
     isOpen: () => open,
     render: () => { dirty = true; render(); },
+    runCommand,
+    commandHistory,
   };
 }

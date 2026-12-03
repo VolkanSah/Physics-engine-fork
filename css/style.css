@@ -189,6 +189,16 @@ svg{display:block}
 .console-line.cat-sleep .console-tag{color:#93b8f5}
 .console-line.cat-spawn .console-tag{color:#86dba2}
 .console-line.cat-system .console-tag{color:#a7abb6}
+/* 1.73: command lines get their own category, colour and input row. */
+.console-line.cat-cmd .console-tag{color:#c9a3f0}
+.console-line.cat-cmd{color:#e6dcf5}
+.console-input-row{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:5px 10px 7px;
+  border-top:1px solid #2c2e35;background:#1b1c21}
+.console-prompt{color:#c9a3f0;font-weight:700;font-size:12px;line-height:1;user-select:none}
+.console-input{flex:1;min-width:0;background:#23252b;border:1px solid #3a3d46;border-radius:5px;
+  color:#d7dae0;font-family:var(--mono);font-size:12px;padding:5px 8px;outline:none}
+.console-input::placeholder{color:#6d7280}
+.console-input:focus{border-color:#2e5f8a;box-shadow:0 0 0 1px rgba(46,95,138,.55)}
 /* Top-bar dropdown menus (1.63): record-mode chooser, export/share */
 .tb-menu{position:fixed;z-index:1200;min-width:216px;background:#fff;border:1px solid #d8dbe0;
 border-radius:10px;box-shadow:0 10px 30px rgba(20,24,40,.18);padding:5px;display:flex;flex-direction:column;gap:2px}

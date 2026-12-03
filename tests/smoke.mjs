@@ -207,7 +207,7 @@ await wait(80);
 const resetBtn = [...doc.querySelectorAll('#settingsBody .btn')].find((b) => b.textContent.includes('重置数据'));
 check('v1.11: settings shows the reset-data button', !!resetBtn);
 check('v1.13: About line shows all three versions (app / engine / Matter)',
-  doc.getElementById('settingsBody').textContent.includes('MotionLab 1.72')
+  doc.getElementById('settingsBody').textContent.includes('MotionLab 1.73')
   && doc.getElementById('settingsBody').textContent.includes('PhysicsEngine 1.13.5')
   && doc.getElementById('settingsBody').textContent.includes('Matter.js 0.20.0')
   && doc.getElementById('settingsBody').textContent.includes('PFLab 1.1.0'),
@@ -228,6 +228,34 @@ check('console: drawer is pinned inside the stage, off both sidebars (1.65)',
 check('console: log lines carry coloured text tags, no emoji (1.65)',
   !!doc.getElementById('consoleLog').querySelector('.console-tag')
   && !/💤|⏰/.test(fs.readFileSync(new URL('../js/i18n.js', import.meta.url), 'utf8')));
+
+/* --- v1.73: console command line --- */
+{
+  check('v1.73: the drawer carries a command input row',
+    !!doc.getElementById('consoleInputRow') && !!doc.getElementById('consoleInput')
+    && doc.getElementById('consoleInputRow').parentElement.id === 'consoleDrawer'
+    && doc.getElementById('consoleInput').tagName === 'INPUT');
+  click(doc.getElementById('btnConsole'));
+  await wait(80);
+  const cmdInput = doc.getElementById('consoleInput');
+  cmdInput.value = 'bodies';
+  cmdInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(60);
+  const cmdLines = [...doc.querySelectorAll('#consoleLog .console-line.cat-cmd')];
+  check('v1.73: typing `bodies` echoes the command and logs the counts as cmd lines',
+    cmdLines.length >= 2 && cmdLines[0].textContent.includes('bodies')
+    && cmdLines.some((l) => l.textContent.includes('物体') && l.textContent.includes('睡着')),
+    cmdLines.map((l) => l.textContent).join(' / ').slice(0, 120));
+  check('v1.73: a bad command logs an error line and changes nothing',
+    (() => {
+      const before = stCount();
+      cmdInput.value = 'spawn ball nope 100';
+      cmdInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return stCount() === before && /不是有效数字/.test(doc.getElementById('consoleLog').textContent);
+    })(), doc.getElementById('consoleLog').textContent.slice(-80));
+  click(doc.getElementById('btnConsole'));
+  await wait(40);
+}
 
 {
   const sel = doc.querySelector('#settingsBody select');

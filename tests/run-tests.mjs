@@ -9,7 +9,7 @@ globalThis.Matter = require('../vendor/matter.min.js');
 
 const { validateScene, defaultScene, sceneData, bodyData, constraintData, hingeData, fluidData, emitterData, presetScenes, jitteredScene, sceneJsonTooLarge, MAX_SCENE_JSON_BYTES } = await import('../js/scene.js');
 const { PhysicsWorld } = await import('../js/physics.js');
-const { ConsoleLog, clampDrawerHeight } = await import('../js/console.js');
+const { ConsoleLog, clampDrawerHeight, parseConsoleCommand } = await import('../js/console.js');
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = '') {
@@ -809,6 +809,62 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('console: drawer height clamps at the ceiling Ryan marked (45% of stage)', clampDrawerHeight(900, 1000) === 450);
   check('console: drawer height passes through inside the range', clampDrawerHeight(300, 1000) === 300);
   check('console: drawer height tolerates a missing stage size', clampDrawerHeight(300, 0) === 300);
+}
+
+/* --- console command parser (1.73) --- */
+{
+  const P = parseConsoleCommand;
+  check('cmd: empty input is an error, not a command', P('').error === 'console.errEmpty' && P('   ').error === 'console.errEmpty');
+  check('cmd: unknown command names itself in the error', P('nope').error === 'console.errUnknown' && P('nope').params.cmd === 'nope');
+  check('cmd: help parses with empty args', P('help').cmd === 'help' && Object.keys(P('help').args).length === 0);
+  check('cmd: bodies parses with empty args', P('bodies').cmd === 'bodies');
+  check('cmd: commands are case-insensitive', P('HELP').cmd === 'help' && P('Spawn Ball 10 20').cmd === 'spawn');
+
+  const ball = P('spawn ball 100 200');
+  check('cmd: spawn ball takes x y and defaults r to 20', ball.cmd === 'spawn' && ball.args.kind === 'ball'
+    && ball.args.x === 100 && ball.args.y === 200 && ball.args.radius === 20);
+  const ballR = P('spawn ball 100 200 35');
+  check('cmd: spawn ball accepts an explicit radius', ballR.args.radius === 35);
+  const box = P('spawn box 300 400');
+  check('cmd: spawn box defaults to 60x60', box.args.width === 60 && box.args.height === 60);
+  const boxWH = P('spawn box 300 400 120 30');
+  check('cmd: spawn box accepts w h', boxWH.args.width === 120 && boxWH.args.height === 30);
+  check('cmd: a single box size makes a square', P('spawn box 300 400 90').args.width === 90
+    && P('spawn box 300 400 90').args.height === 90);
+  check('cmd: spawn coordinates clamp to the stage', P('spawn ball -50 9999').args.x === 0
+    && P('spawn ball -50 9999').args.y === 540
+    && P('spawn box 5000 -20').args.x === 1280 && P('spawn box 5000 -20').args.y === 0);
+  check('cmd: spawn coordinates default to 640, 200', P('spawn ball').args.x === 640 && P('spawn ball').args.y === 200
+    && P('spawn ball 100').args.x === 100 && P('spawn ball 100').args.y === 200
+    && P('spawn box').args.x === 640 && P('spawn box').args.y === 200);
+  check('cmd: spawn with no kind is an error', P('spawn').error === 'console.errArgs'
+    && P('spawn triangle 1 2').error === 'console.errSpawnKind');
+  check('cmd: spawn rejects radius / size under 1', P('spawn ball 100 200 0').error === 'console.errSize'
+    && P('spawn ball 100 200 -5').error === 'console.errSize'
+    && P('spawn box 100 200 0 10').error === 'console.errSize'
+    && P('spawn box 100 200 40 0').error === 'console.errSize');
+  check('cmd: spawn rejects a non-numeric coordinate', P('spawn ball abc 200').error === 'console.errNumber'
+    && P('spawn ball 100 xyz').error === 'console.errNumber');
+  check('cmd: spawn rejects Infinity', P('spawn ball Infinity 200').error === 'console.errNumber');
+  check('cmd: spawn rejects too many arguments', P('spawn ball 1 2 3 4').error === 'console.errTooMany'
+    && P('spawn box 1 2 3 4 5').error === 'console.errTooMany');
+
+  const gv = P('gravity 0 2');
+  check('cmd: gravity x y parses as a vector', gv.args.mode === 'vector' && gv.args.x === 0 && gv.args.y === 2);
+  const ge = P('gravity earth');
+  check('cmd: gravity earth matches the scene-panel preset', ge.args.mode === 'preset'
+    && ge.args.x === 0 && ge.args.y === 1);
+  check('cmd: gravity moon / jupiter / side match the presets',
+    P('gravity moon').args.y === 0.17 && P('gravity jupiter').args.y === 2.5
+    && P('gravity side').args.x === 1 && P('gravity side').args.y === 0);
+  check('cmd: gravity off and gravity zero both disable it', P('gravity off').args.mode === 'off'
+    && P('gravity zero').args.mode === 'off');
+  check('cmd: gravity rejects an unknown preset', P('gravity pluto').error === 'console.errGravityArg'
+    && P('gravity 1').error === 'console.errGravityArg');
+  check('cmd: gravity rejects a third argument', P('gravity 0 1 2').error === 'console.errTooMany'
+    && P('gravity').error === 'console.errArgs');
+  check('cmd: gravity with one bad component names the bad token',
+    P('gravity 1 nope').error === 'console.errNumber' && P('gravity 1 nope').params.value === 'nope');
 }
 
 /* --- v1.13.3: spring editor plumbing through PhysicsWorld --- */

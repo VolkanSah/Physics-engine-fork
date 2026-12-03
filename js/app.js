@@ -238,6 +238,67 @@ function addMagnetAt(x, y, radius = 26) {
   return b;
 }
 
+/* ---------------- console commands (1.73) ----------------
+ * The command line only ever calls the operations the toolbar and the
+ * property panel already call — nothing here reaches into engine
+ * internals. Each handler returns { key, params } or { error, params }
+ * so console.js can log a localised line; the whole dispatcher is
+ * called inside a try/catch on the console side, so a command can
+ * never throw into the UI. */
+
+/** Spawn from the console: body defaults follow the tool rail (a ball
+ *  gets restitution 0.4, a box is plain), and the mutation chain is the
+ *  same add -> recEvent -> history -> autosave order as addMagnetAt. */
+function consoleSpawn(args) {
+  const d = args.kind === 'ball'
+    ? bodyData({ type: 'circle', x: args.x, y: args.y, radius: args.radius, restitution: 0.4, label: 'Ball' })
+    : bodyData({ type: 'rectangle', x: args.x, y: args.y, width: args.width, height: args.height, label: 'Box' });
+  const b = world.addBody(d);
+  if (!b) return { error: 'console.errFailed', params: { err: 'addBody' } };
+  recEvent('add', { body: world.serializeBody(b) });
+  selectedId = world.dataIdOf(b);
+  selectedFluidId = null; selectedWindId = null; selectedHingeId = null; selectedEmitterId = null; selectedSpringId = null;
+  refreshPanel(); pushHistorySoon(); scheduleAutosave();
+  return args.kind === 'ball'
+    ? { key: 'console.cmdSpawnBall', params: { id: world.dataIdOf(b), x: args.x, y: args.y, r: args.radius } }
+    : { key: 'console.cmdSpawnBox', params: { id: world.dataIdOf(b), x: args.x, y: args.y, w: args.width, h: args.height } };
+}
+
+/** Gravity from the console: writes the same three settings fields the
+ *  gravity presets in the scene panel write, then applies + records. */
+function consoleGravity(args) {
+  if (args.mode === 'off') {
+    settings.gravityEnabled = false;
+  } else {
+    settings.gravityX = args.x;
+    settings.gravityY = args.y;
+    settings.gravityEnabled = true;
+  }
+  world.applySettings(settings);
+  recSettings();
+  panel.selectedId = null; panel.mode = null; // force scene panel rebuild so values show
+  refreshPanel(); updateStatus();
+  pushHistorySoon(); scheduleAutosave();
+  if (args.mode === 'off') return { key: 'console.cmdGravityOff' };
+  return args.mode === 'preset'
+    ? { key: 'console.cmdGravityPreset', params: { name: args.preset, x: args.x, y: args.y } }
+    : { key: 'console.cmdGravity', params: { x: args.x, y: args.y } };
+}
+
+/** Dispatcher handed to the console drawer (see mountLabConsole). */
+function runConsoleCommand(parsed) {
+  // Playback owns the world while it runs: a command must not fight the
+  // player. Read-only commands stay available.
+  if (playback && parsed.cmd !== 'bodies') return { error: 'console.errPlayback' };
+  if (parsed.cmd === 'bodies') {
+    const s = world.stats;
+    return { key: 'console.cmdBodies', params: { n: s.bodies, sleeping: s.sleeping } };
+  }
+  if (parsed.cmd === 'spawn') return consoleSpawn(parsed.args);
+  if (parsed.cmd === 'gravity') return consoleGravity(parsed.args);
+  return { error: 'console.errUnknown', params: { cmd: parsed.cmd } };
+}
+
 const panel = new Panel($('panelBody'), {
   onBodyProp(key, value) {
     const b = selectedBody(); if (!b) return;
@@ -2196,6 +2257,7 @@ function initChrome() {
     getFps: () => ($('stFps').textContent || '').replace(/^FPS\s*/, ''),
     t,
     onToggle: () => bindConsoleToWorld(),
+    onCommand: runConsoleCommand,
   });
   bindConsoleToWorld();
   labConsole.sys(t('console.sysReady', { name: backendDisplayName(world.core.backendId) }));
