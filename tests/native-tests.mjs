@@ -2,7 +2,7 @@
    honour the PhysicsEngine API's behaviour on its own: no Matter.js
    involved anywhere in this file.
    Run: node tests/native-tests.mjs */
-const { PhysicsEngine, BACKENDS } = await import('../js/engine/physics-engine.js');
+const { PhysicsEngine, BACKENDS, Formulas } = await import('../js/engine/physics-engine.js');
 const { NativeEngine } = await import('../js/engine/native-engine.js');
 
 let pass = 0, fail = 0;
@@ -200,6 +200,30 @@ function poolWorld() {
   check('gravitation pulls two free bodies together', d1 < d0 - 60, `d ${d0} -> ${d1.toFixed(1)}`);
   check('gravitation conserves total momentum', Math.hypot(p.x, p.y) < 0.01, `|p|=${Math.hypot(p.x, p.y).toFixed(4)}`);
 }
+{
+  // Circular orbit, twin of the Matter-side test in engine-tests.mjs:
+  // orbiter launched at Formulas.orbitVelocity around a static sun (its
+  // gravitation mass is area x descriptor density). frictionAir is set to
+  // 0 explicitly — the default 0.01 is real drag and decays the orbit.
+  const e = new NativeEngine();
+  e.setGravity(0, 0, false);
+  e.addBody({ kind: 'circle', x: 480, y: 300, radius: 26, isStatic: true, density: 0.004, name: 'sun' });
+  const G = 30, r = 180, M = Math.PI * 26 * 26 * 0.004;
+  const orb = e.addBody({ kind: 'circle', x: 480 + r, y: 300, radius: 8, density: 0.001, frictionAir: 0, name: 'orbiter' });
+  e.setVelocity(orb, 0, -Formulas.orbitVelocity(G, M, r));
+  e.setGravitation(G, { softening: 100 });
+  let minR = 1e9, maxR = 0, prevA = 0, swept = 0;
+  for (let s = 0; s < 600; s++) {
+    e.stepOnce();
+    const dx = orb.position.x - 480, dy = orb.position.y - 300;
+    const rr = Math.hypot(dx, dy); if (rr < minR) minR = rr; if (rr > maxR) maxR = rr;
+    const ang = Math.atan2(dy, dx);
+    let da = ang - prevA; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+    swept += da; prevA = ang;
+  }
+  check('gravitation: native orbit radius stays near-circular', minR > r * 0.9 && maxR < r * 1.1, `[${minR.toFixed(1)}, ${maxR.toFixed(1)}]`);
+  check('gravitation: native orbiter actually orbits (> 2.5 rad in 600 steps)', Math.abs(swept) > 2.5, `swept=${Math.abs(swept).toFixed(2)}`);
+}
 
 /* --- queries, dragging, lockRotation --- */
 {
@@ -208,8 +232,11 @@ function poolWorld() {
   const box = e.addBody({ kind: 'rect', x: 400, y: 300, width: 40, height: 40 });
   check('pick finds the box', e.pick(400, 300) === box);
   check('queryRegion finds bodies', e.queryRegion(350, 250, 450, 350).includes(box));
-  const hit = e.raycast(400, 100, 400, 500);
-  check('raycast hits the box from above', hit && hit.body === box, hit ? `t=${hit.t.toFixed(2)}` : 'no hit');
+  const hits = e.raycast(400, 100, 400, 500);
+  check('raycast hits the box from above', hits.length === 1 && hits[0].body === box, `hits=${hits.length}`);
+  check('raycast hit carries id, point and distance', typeof hits[0].id === 'string' && hits[0].id === box.plugin.pe.id
+    && hits[0].point && hits[0].distance > 0, `id=${hits[0].id} d=${hits[0].distance}`);
+  check('raycast miss returns an empty array', Array.isArray(e.raycast(0, 0, 10, 0)) && e.raycast(0, 0, 10, 0).length === 0);
   e.beginDrag(box, 400, 300);
   e.moveDrag(500, 200);
   step(e, 60);

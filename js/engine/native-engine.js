@@ -941,8 +941,8 @@ export class NativeEngine {
   raycast(x0, y0, x1, y1) {
     const dx = x1 - x0, dy = y1 - y0;
     const len = Math.hypot(dx, dy);
-    if (len < 1e-9) return null;
-    let best = null;
+    if (len < 1e-9) return [];
+    const hits = [];
     for (const b of this._byId.values()) {
       // segment vs bounds first (cheap reject)
       if (b.bounds.max.x < Math.min(x0, x1) || b.bounds.min.x > Math.max(x0, x1)
@@ -968,11 +968,15 @@ export class NativeEngine {
         }
         if (tHit === null && this._pointInBody(b, x0, y0)) tHit = 0;
       }
-      if (tHit !== null && (!best || tHit < best.t)) {
-        best = { body: b, t: tHit, x: x0 + dx * tHit, y: y0 + dy * tHit, distance: tHit * len };
+      if (tHit !== null) {
+        hits.push({
+          id: this.idOf(b), body: b,
+          point: { x: x0 + dx * tHit, y: y0 + dy * tHit },
+          distance: tHit * len,
+        });
       }
     }
-    return best;
+    return hits.sort((a, b) => a.distance - b.distance);
   }
   applyRadialImpulse(cx, cy, opts = {}) {
     const radius = Math.max(1, num(opts.radius, 200));

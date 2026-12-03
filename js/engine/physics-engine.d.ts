@@ -35,6 +35,12 @@ export interface BodyDescriptor {
   /** Default 0.001; the engine clamps to ≥ 0.00001. */
   density?: number;
   friction?: number;
+  /**
+   * Air drag per fixed step (0–1). Default 0.01. That default is enough
+   * to shrink an orbit's radius visibly over a few hundred steps (it is
+   * real drag, not a solver approximation) — set it to 0 explicitly for
+   * long-lived orbits.
+   */
   frictionAir?: number;
   frictionStatic?: number;
   /** 0–2. */
@@ -239,11 +245,13 @@ export interface BackendInfo {
 }
 
 export interface RayHit {
+  /** Id of the body that was hit. */
+  id: string;
   body: Body;
+  /** First intersection of the segment with the body. */
   point: Vec;
-  normal: Vec;
-  /** 0–1 along the segment. */
-  fraction: number;
+  /** Distance from the segment start to `point`, in px. */
+  distance: number;
 }
 
 export declare const BODY_KINDS: BodyKind[];
@@ -331,10 +339,14 @@ export declare class PhysicsEngine {
   // ----- stepping -----
   /** Advance by a wall-clock delta (ms) through the fixed-step accumulator. */
   advance(deltaMs: number): void;
-  /** Run exactly `steps` fixed steps (default 1). */
-  step(steps?: number): void;
-  /** One fixed step; returns false while a sub-step batch is mid-flight. */
-  stepOnce(): boolean;
+  /**
+   * Advance the simulation by `dtMs` milliseconds (default 0, capped at
+   * 50ms) at `speed` (default 1). The slice is split into fixed steps
+   * internally — this is a time span, not a step count.
+   */
+  step(dtMs?: number, speed?: number): void;
+  /** Run one fixed step; returns nothing. */
+  stepOnce(): void;
 
   // ----- bodies -----
   addBody(desc: BodyDescriptor): Body | null;
@@ -373,7 +385,11 @@ export declare class PhysicsEngine {
   // ----- queries & readouts -----
   pick(x: number, y: number): Body | null;
   queryRegion(x: number, y: number, width: number, height: number): Body[];
-  raycast(from: Vec, to: Vec): RayHit | null;
+  /**
+   * Bodies crossed by the segment (x1, y1) -> (x2, y2), nearest first.
+   * Empty array when nothing is hit.
+   */
+  raycast(x1: number, y1: number, x2: number, y2: number): RayHit[];
   centerOfMass(): { x: number; y: number; mass: number };
   bodyMomentum(body: Body): Vec;
   bodyKineticEnergy(body: Body): number;
