@@ -219,6 +219,22 @@ export function jitteredScene(scene, rand, { dx = 6, dy = 3, da = 0.04 } = {}) {
   return s;
 }
 
+/** 1.74: every id-carrying array is loaded into an id -> object Map, so a
+ *  duplicate id silently overwrote the earlier entry: the first body/spring/
+ *  hinge/region/emitter vanished from the scene with no error at all. One
+ *  shared check keeps the wording identical across all six arrays.
+ *  A missing id is fine here — the *Data() helpers hand out a fresh one. */
+function collectDuplicateIds(list, label, errors) {
+  const seen = new Set();
+  list.forEach((item, i) => {
+    if (!item || typeof item !== 'object') return;
+    const id = typeof item.id === 'string' ? item.id : '';
+    if (!id) return;
+    if (seen.has(id)) errors.push(`${label}[${i}].id 重复: ${id}`);
+    else seen.add(id);
+  });
+}
+
 /** Validate imported / loaded JSON. Returns {ok, errors[], scene?}. Never throws. */
 export function validateScene(raw) {
   const errors = [];
@@ -239,14 +255,7 @@ export function validateScene(raw) {
   // 1.74: ids must be unique. A duplicate silently broke the engine's
   // id -> body index: the later body took the index, so the earlier one
   // kept simulating but could not be picked, deleted or serialized.
-  const seenIds = new Set();
-  raw.bodies.forEach((b, i) => {
-    if (!b || typeof b !== 'object') return;
-    const id = typeof b.id === 'string' ? b.id : '';
-    if (!id) return; // a missing id gets a fresh one from bodyData
-    if (seenIds.has(id)) errors.push(`bodies[${i}].id 重复: ${id}`);
-    else seenIds.add(id);
-  });
+  collectDuplicateIds(raw.bodies, 'bodies', errors);
   raw.bodies.forEach((b, i) => {
     if (!b || typeof b !== 'object') { errors.push(`bodies[${i}] 不是对象`); return; }
     if (!BODY_TYPES.includes(b.type)) errors.push(`bodies[${i}].type 无效: ${String(b.type)}`);
@@ -277,6 +286,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.constraints)) errors.push('constraints 必须是数组');
     else {
       if (raw.constraints.length > 500) errors.push('约束数量超过上限 500');
+      collectDuplicateIds(raw.constraints, 'constraints', errors);
       const ids = new Set(raw.bodies.map((b) => b && b.id));
       raw.constraints.forEach((c, i) => {
         if (!c || typeof c !== 'object') { errors.push(`constraints[${i}] 不是对象`); return; }
@@ -298,6 +308,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.hinges)) errors.push('hinges 必须是数组');
     else {
       if (raw.hinges.length > 500) errors.push('铰链数量超过上限 500');
+      collectDuplicateIds(raw.hinges, 'hinges', errors);
       const ids = new Set(raw.bodies.map((b) => b && b.id));
       raw.hinges.forEach((h, i) => {
         if (!h || typeof h !== 'object') { errors.push(`hinges[${i}] 不是对象`); return; }
@@ -319,6 +330,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.fluids)) errors.push('fluids 必须是数组');
     else {
       if (raw.fluids.length > 20) errors.push('流体区域数量超过上限 20');
+      collectDuplicateIds(raw.fluids, 'fluids', errors);
       raw.fluids.forEach((f, i) => {
         if (!f || typeof f !== 'object') { errors.push(`fluids[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'width', 'height', 'density', 'drag', 'vx', 'vy']) {
@@ -334,6 +346,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.winds)) errors.push('winds 必须是数组');
     else {
       if (raw.winds.length > 20) errors.push('风场区域数量超过上限 20');
+      collectDuplicateIds(raw.winds, 'winds', errors);
       raw.winds.forEach((w, i) => {
         if (!w || typeof w !== 'object') { errors.push(`winds[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'width', 'height', 'vx', 'vy', 'power', 'gust', 'gustPeriod']) {
@@ -349,6 +362,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.emitters)) errors.push('emitters 必须是数组');
     else {
       if (raw.emitters.length > 8) errors.push('发射器数量超过上限 8');
+      collectDuplicateIds(raw.emitters, 'emitters', errors);
       raw.emitters.forEach((e, i) => {
         if (!e || typeof e !== 'object') { errors.push(`emitters[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'angle', 'rate', 'size', 'speed', 'cap']) {

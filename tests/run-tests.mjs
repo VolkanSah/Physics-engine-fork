@@ -834,6 +834,23 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   okIds.bodies.push({ ...okIds.bodies[1], id: 'fresh-id', x: 100, y: 100 });
   check('v1.74: unique ids still pass', validateScene(JSON.parse(JSON.stringify(okIds))).ok);
 
+  // the other five id-carrying arrays live in Maps too, so a duplicate there
+  // silently dropped the earlier entry instead of failing the import.
+  for (const [key, item] of [
+    ['constraints', { id: 'dup-c', bodyA: null, bodyB: 'b1', pointA: { x: 0, y: 0 }, pointB: { x: 0, y: 0 } }],
+    ['hinges', { id: 'dup-h', bodyA: null, bodyB: 'b1', pointA: { x: 0, y: 0 }, pointB: { x: 0, y: 0 } }],
+    ['fluids', { id: 'dup-f', x: 640, y: 455, width: 400, height: 200 }],
+    ['winds', { id: 'dup-w', x: 640, y: 300, width: 400, height: 200, vx: 4, vy: 0 }],
+    ['emitters', { id: 'dup-e', x: 640, y: 120, angle: 1.5, rate: 4, size: 16, speed: 8, cap: 60 }],
+  ]) {
+    const s = defaultScene();
+    s.bodies = [{ id: 'b1', type: 'box', x: 640, y: 200, width: 40, height: 40 }];
+    s[key] = [item, { ...item }];
+    const r = validateScene(JSON.parse(JSON.stringify(s)));
+    check(`v1.74: duplicate ${key} ids are rejected`,
+      !r.ok && r.errors.some((e) => String(e).includes('id 重复')), JSON.stringify(r.errors));
+  }
+
   // factory reset (audit W8/B11): every MotionLab key goes, the language
   // choice stays (it is a device preference, see app.js onClearAll).
   {
