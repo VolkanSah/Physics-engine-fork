@@ -70,8 +70,9 @@ function frame(elapsedMs) {
 
 Constructor options: `gravity {x,y}`, `enableSleeping`, `fixedDt`
 (default 1000/60 ms), `maxSteps` (default 5, spiral-of-death guard),
-`substeps` (1–8, anti-tunnelling; MotionLab uses 2), `matter` (an injected
-Matter module).
+`substeps` (1–8, anti-tunnelling; MotionLab uses 2 — the Native/Impulse
+backend floors at 2, since a single sub-update loses the anti-tunnelling
+split), `matter` (an injected Matter module).
 
 ### Body descriptors (addBody)
 

@@ -3,7 +3,7 @@
    drawing in render.js, panel DOM in ui.js, persistence in storage.js. */
 
 import { icon, TOOL_ICONS } from './icons.js';
-import { sceneData, bodyData, constraintData, hingeData, fluidData, windData, emitterData, validateScene, defaultScene, presetScenes, DEFAULT_SETTINGS, jitteredScene, MAX_SCENE_JSON_BYTES, sceneJsonTooLarge } from './scene.js';
+import { sceneData, bodyData, constraintData, hingeData, fluidData, windData, emitterData, validateScene, defaultScene, presetScenes, DEFAULT_SETTINGS, jitteredScene, MAX_SCENE_JSON_BYTES, sceneJsonTooLarge, MAX_GRAVITY } from './scene.js';
 import { createRecording, recordEvent, finalizeRecording, validateReplay, hashBodyStates, statesFromSnapshot, eventsByStep, MAX_REPLAY_STEPS, MAX_REPLAY_BYTES } from './replay.js';
 import { createVideoRecorder, videoSupported } from './video.js';
 import { CHALLENGES, challengeById, GoalTracker, pointInZone, starsFor } from './challenges.js';
@@ -115,7 +115,16 @@ function currentScene() {
 function loadScene(scene, { markInitial = true } = {}) {
   if (playback) teardownPlayback();
   if (replayRec) cancelReplayRecording();
-  if (challenge) { challenge = null; chalDismissed = false; }
+  // 1.74: leaving a challenge through ANY load path (undo, opening a
+  // stored scene, import, backend switch) must reset the stage hint and
+  // say so. exitChallenge did it, loadScene only nulled the field, so an
+  // undo during a challenge dropped it silently and left the "Challenge
+  // · pieces n/6" line on screen forever.
+  if (challenge) {
+    challenge = null; chalDismissed = false;
+    hintFor(tool);
+    toast(t('chal.exited'));
+  }
   const s = sceneData(scene);
   sceneName = s.name;
   settings = { ...s.settings };
@@ -250,18 +259,33 @@ function addMagnetAt(x, y, radius = 26) {
  *  gets restitution 0.4, a box is plain), and the mutation chain is the
  *  same add -> recEvent -> history -> autosave order as addMagnetAt. */
 function consoleSpawn(args) {
+  // 1.74: the command line follows the same rules as the tool rail and
+  // Duplicate (js/app.js finalizeCreate / duplicateSelected). It used to
+  // skip both checks, so a challenge could be given unlimited free
+  // pieces — and a body spawned here was never added to challenge.added,
+  // so it could not satisfy an "anyAdded" goal while still counting
+  // nothing against the budget (stars are scored on added.size).
+  if (challenge) {
+    if (challenge.phase !== 'build') return { error: 'console.errChallengePhase' };
+    if (challenge.added.size >= challenge.def.budget) return { error: 'console.errBudget', params: { n: challenge.def.budget } };
+  }
   const d = args.kind === 'ball'
     ? bodyData({ type: 'circle', x: args.x, y: args.y, radius: args.radius, restitution: 0.4, label: 'Ball' })
     : bodyData({ type: 'rectangle', x: args.x, y: args.y, width: args.width, height: args.height, label: 'Box' });
   const b = world.addBody(d);
   if (!b) return { error: 'console.errFailed', params: { err: 'addBody' } };
   recEvent('add', { body: world.serializeBody(b) });
+  if (challenge) challenge.added.add(world.dataIdOf(b));
   selectedId = world.dataIdOf(b);
   selectedFluidId = null; selectedWindId = null; selectedHingeId = null; selectedEmitterId = null; selectedSpringId = null;
   refreshPanel(); pushHistorySoon(); scheduleAutosave();
+  // 1.74: echo what was actually created, not what was asked for —
+  // bodyData clamps geometry, so `spawn ball 640 200 9999` makes a
+  // radius-2500 ball while the old line claimed r=9999.
+  const made = world.serializeBody(b);
   return args.kind === 'ball'
-    ? { key: 'console.cmdSpawnBall', params: { id: world.dataIdOf(b), x: args.x, y: args.y, r: args.radius } }
-    : { key: 'console.cmdSpawnBox', params: { id: world.dataIdOf(b), x: args.x, y: args.y, w: args.width, h: args.height } };
+    ? { key: 'console.cmdSpawnBall', params: { id: world.dataIdOf(b), x: made.x, y: made.y, r: made.radius } }
+    : { key: 'console.cmdSpawnBox', params: { id: world.dataIdOf(b), x: made.x, y: made.y, w: made.width, h: made.height } };
 }
 
 /** Gravity from the console: writes the same three settings fields the
@@ -381,6 +405,11 @@ const panel = new Panel($('panelBody'), {
   },
   onSceneProp(key, value) {
     if (key === 'seed') value = Math.min(4294967295, Math.max(0, Math.floor(Number(value) || 0)));
+    // 1.74: gravity is bounded to what this panel can show (±3). A typed
+    // value can exceed the input's max in some browsers, and sceneData
+    // clamps on the way in/out — do it here too so the field and the
+    // world never disagree.
+    if (key === 'gravityX' || key === 'gravityY') value = Math.min(MAX_GRAVITY, Math.max(-MAX_GRAVITY, Number(value) || 0));
     settings[key] = value;
     world.applySettings(settings);
     recSettings();

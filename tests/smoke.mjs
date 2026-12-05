@@ -706,5 +706,34 @@ check('v1.24: language choice survives a factory reset', window.localStorage.get
     !/hypot\(w\.x - recLastDrag\.x/.test(appSrc));
 }
 
+/* --- v1.74: audit fixes in the command line ---
+ * Last block on purpose: it spawns a body and does not clean up, so it
+ * must not disturb the scene assumptions of the suites above. */
+/* --- v1.74: audit fixes in the command line --- */
+{
+  click(doc.getElementById('btnConsole'));
+  await wait(80);
+  const cmdInput = doc.getElementById('consoleInput');
+  const run = (text) => {
+    cmdInput.value = text;
+    cmdInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  };
+  const logText = () => doc.getElementById('consoleLog').textContent;
+  const before = stCount();
+  run('spawn ball 640 200 9999');
+  await wait(350); // the status bar refreshes on a 250 ms timer
+  // bodyData clamps the radius to 2500 — the line must say 2500, not 9999.
+  const lastCmd = () => [...doc.querySelectorAll('#consoleLog .console-line.cat-cmd')].pop().textContent;
+  check('v1.74: spawn echoes the size actually created', /r=2500/.test(lastCmd()) && !/9999/.test(lastCmd()),
+    lastCmd());
+  check('v1.74: the clamped spawn still added a body', stCount() !== before, `${before} -> ${stCount()}`);
+  run('gravity off extra');
+  await wait(60);
+  check('v1.74: `gravity off extra` reports too many arguments, not a bad number',
+    /参数太多/.test(logText()) && !/不是有效数字/.test(logText().slice(-120)), logText().slice(-120));
+  click(doc.getElementById('btnConsole'));
+  await wait(40);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1107,6 +1107,11 @@ export class NativeEngine {
   resetStats() {
     this._stats = { steps: 0, contacts: 0, peakContacts: 0, gateFirings: 0, preWakeFirings: 0, wakes: 0, sleeps: 0, spawns: 0 };
   }
+  // Floor stays at 2 on purpose: one sub-update per fixed step gives up
+  // the anti-tunnelling split (a fast body can cross a thin collider in
+  // a single move). The Matter facade allows 1 because its solver does
+  // its own separation pass; the docs say so since 1.74 — this is not a
+  // clamp bug (audit B12 was closed as documentation, not code).
   setSubsteps(n) { this.substeps = Math.max(2, Math.min(8, Math.round(num(n, 2)))); }
   setMaxSpeed(v) { this._maxSpeed = Math.max(0, num(v, 0)); }
   get maxSpeed() { return this._maxSpeed; }

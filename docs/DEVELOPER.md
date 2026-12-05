@@ -66,7 +66,8 @@ function frame(elapsedMs) {
 ```
 
 构造选项：`gravity {x,y}`、`enableSleeping`、`fixedDt`（默认 1000/60 ms）、
-`maxSteps`（默认 5，防螺旋死亡）、`substeps`（1–8，防穿模，MotionLab 用 2）、
+`maxSteps`（默认 5，防螺旋死亡）、`substeps`（1–8，防穿模，MotionLab 用 2；
+Native/Impulse 后端下限是 2——单 substep 会失去抗穿透拆分）、
 `matter`（注入的 Matter 模块）。
 
 ### 物体描述符（addBody）

@@ -135,6 +135,10 @@ export const CMD_DEFAULT_X = 640;
 export const CMD_DEFAULT_Y = 200;
 export const CMD_DEFAULT_RADIUS = 20;
 export const CMD_DEFAULT_SIZE = 60;
+/** Gravity is bounded by what the scene panel can show (±3); the command
+ *  used to accept any finite number (1.74). Kept in sync with
+ *  scene.js MAX_GRAVITY — run-tests.mjs asserts they match. */
+export const CMD_MAX_GRAVITY = 3;
 export const CMD_NAMES = ['help', 'spawn', 'gravity', 'bodies'];
 
 /* Mirrors the five presets in app.js onGravityPreset (earth/moon/
@@ -212,22 +216,29 @@ export function parseConsoleCommand(text) {
   }
 
   if (cmd === 'gravity') {
-    if (rest.length === 1) {
-      const key = rest[0].toLowerCase();
+    if (!rest.length) return { error: 'console.errArgs', params: { cmd } };
+    // 1.74: a keyword is checked before the vector branch, so `gravity off
+    // extra` reports "too many arguments" instead of "off is not a
+    // number" — the old order sent the user hunting the wrong mistake.
+    const key = rest[0].toLowerCase();
+    if (key === 'off' || key === 'zero' || GRAVITY_PRESETS[key]) {
+      if (rest.length > 1) return { error: 'console.errTooMany', params: { cmd } };
       if (key === 'off' || key === 'zero') return { cmd, args: { mode: 'off' } };
       const preset = GRAVITY_PRESETS[key];
-      if (preset) return { cmd, args: { mode: 'preset', preset: key, x: preset[0], y: preset[1] } };
-      return { error: 'console.errGravityArg', params: { value: rest[0] } };
+      return { cmd, args: { mode: 'preset', preset: key, x: preset[0], y: preset[1] } };
     }
     if (rest.length === 2) {
       const x = toNumber(rest[0]);
       if (x === null) return { error: 'console.errNumber', params: { value: rest[0] } };
       const y = toNumber(rest[1]);
       if (y === null) return { error: 'console.errNumber', params: { value: rest[1] } };
-      return { cmd, args: { mode: 'vector', x, y } };
+      // 1.74: gravity is clamped to the scene panel's range (±3). The
+      // command used to accept 1e9, which threw every body out of the
+      // world in a few frames and left a value the panel cannot show.
+      return { cmd, args: { mode: 'vector', x: clampTo(x, -CMD_MAX_GRAVITY, CMD_MAX_GRAVITY), y: clampTo(y, -CMD_MAX_GRAVITY, CMD_MAX_GRAVITY) } };
     }
-    if (rest.length > 2) return { error: 'console.errTooMany', params: { cmd } };
-    return { error: 'console.errArgs', params: { cmd } };
+    if (rest.length === 1) return { error: 'console.errGravityArg', params: { value: rest[0] } };
+    return { error: 'console.errTooMany', params: { cmd } };
   }
 
   return { error: 'console.errUnknown', params: { cmd: tokens[0] } };

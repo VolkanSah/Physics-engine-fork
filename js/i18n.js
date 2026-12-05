@@ -332,6 +332,8 @@ const DICT = {
   'console.errSize': ['半径/边长至少为 1', 'Radius and side lengths must be at least 1'],
   'console.errGravityArg': ['gravity 不认「{value}」（可用 earth/moon/jupiter/zero/side/off，或 x y）', 'gravity does not take "{value}" (use earth/moon/jupiter/zero/side/off, or x y)'],
   'console.errPlayback': ['回放进行中，命令不能改世界', 'Playback is running — commands cannot change the world'],
+  'console.errChallengePhase': ['挑战进行中不能生成物体，回到搭建阶段再用', 'Cannot spawn while a challenge is running — go back to the build phase'],
+  'console.errBudget': ['本关物体预算已用完（{n} 个）', 'This challenge\'s piece budget is used up ({n})'],
   'console.errFailed': ['命令执行失败：{err}', 'Command failed: {err}'],
   'replay.diverged': ['⚠ 与录制结果有偏差', '⚠ Diverged from recording'],
   'msg.replayRecStart': ['开始录制回放：你的操作会逐步记录，停止后导出并可精确重播（最长 3 分钟）', 'Recording replay: inputs are captured per step; stop to export (max 3 min)'],

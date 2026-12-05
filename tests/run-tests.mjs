@@ -7,9 +7,9 @@ const require = createRequire(import.meta.url);
 globalThis.window = globalThis;
 globalThis.Matter = require('../vendor/matter.min.js');
 
-const { validateScene, defaultScene, sceneData, bodyData, constraintData, hingeData, fluidData, emitterData, presetScenes, jitteredScene, sceneJsonTooLarge, MAX_SCENE_JSON_BYTES } = await import('../js/scene.js');
+const { validateScene, defaultScene, sceneData, bodyData, constraintData, hingeData, fluidData, emitterData, presetScenes, jitteredScene, sceneJsonTooLarge, MAX_SCENE_JSON_BYTES, MAX_GRAVITY } = await import('../js/scene.js');
 const { PhysicsWorld } = await import('../js/physics.js');
-const { ConsoleLog, clampDrawerHeight, parseConsoleCommand } = await import('../js/console.js');
+const { ConsoleLog, clampDrawerHeight, parseConsoleCommand, CMD_MAX_GRAVITY } = await import('../js/console.js');
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = '') {
@@ -801,6 +801,57 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('console: ring buffer caps at capacity (oldest dropped)', log.lines.length === 5 && log.lines[0].text === 'hit', `first=${log.lines[0].text}`);
   log.clear();
   check('console: clear empties the buffer', log.lines.length === 0 && log.view('all').length === 0);
+}
+
+/* --- 1.74 audit fixes --- */
+{
+  const g1 = parseConsoleCommand('gravity 99 0');
+  check('v1.74: gravity clamps to the panel range', g1.args.x === 3 && g1.args.y === 0,
+    JSON.stringify(g1));
+  const g2 = parseConsoleCommand('gravity -99 5');
+  check('v1.74: gravity clamps both axes', g2.args.x === -3 && g2.args.y === 3, JSON.stringify(g2));
+  check('v1.74: the console gravity bound matches the scene bound', CMD_MAX_GRAVITY === MAX_GRAVITY);
+
+  check('v1.74: a gravity keyword followed by junk reports too many arguments',
+    parseConsoleCommand('gravity off extra').error === 'console.errTooMany'
+    && parseConsoleCommand('gravity earth 1').error === 'console.errTooMany'
+    && parseConsoleCommand('gravity off').args.mode === 'off');
+  check('v1.74: gravity still rejects a non-numeric vector', parseConsoleCommand('gravity a 1').error === 'console.errNumber'
+    && parseConsoleCommand('gravity 1').error === 'console.errGravityArg');
+
+  const big = defaultScene(); big.settings.gravityY = 1e9;
+  const bv = validateScene(JSON.parse(JSON.stringify(big)));
+  check('v1.74: imported gravity is clamped, not carried through',
+    bv.ok && bv.scene.settings.gravityY === 3, bv.ok ? String(bv.scene.settings.gravityY) : JSON.stringify(bv.errors));
+
+  const dup = defaultScene();
+  dup.bodies.push({ ...dup.bodies[1], x: 100, y: 100 });
+  const dv = validateScene(JSON.parse(JSON.stringify(dup)));
+  check('v1.74: duplicate body ids are rejected',
+    !dv.ok && dv.errors.some((e) => String(e).includes('id 重复')), JSON.stringify(dv.errors));
+
+  const okIds = defaultScene();
+  okIds.bodies.push({ ...okIds.bodies[1], id: 'fresh-id', x: 100, y: 100 });
+  check('v1.74: unique ids still pass', validateScene(JSON.parse(JSON.stringify(okIds))).ok);
+
+  // substeps (audit B12): the two backends differ ON PURPOSE — Matter
+  // allows 1, Native floors at 2 because a single sub-update loses the
+  // anti-tunnelling split (docs/DEVELOPER*.md say so). Pinned here so a
+  // future "consistency" cleanup cannot quietly lower the Native floor.
+  {
+    const m = new PhysicsWorld('matter', { enableSleeping: false });
+    m.core.setSubsteps(1);
+    const mOne = m.core.substeps;
+    m.core.setSubsteps(99);
+    check('v1.74: matter accepts substeps 1 and clamps the top at 8', mOne === 1 && m.core.substeps === 8,
+      `${mOne} / ${m.core.substeps}`);
+    const n = new PhysicsWorld('native', { enableSleeping: false });
+    n.core.setSubsteps(1);
+    const nOne = n.core.substeps;
+    n.core.setSubsteps(99);
+    check('v1.74: native keeps its substeps floor of 2 (anti-tunnelling)', nOne === 2 && n.core.substeps === 8,
+      `${nOne} / ${n.core.substeps}`);
+  }
 }
 
 /* --- camera anchored zoom (1.74) ---
