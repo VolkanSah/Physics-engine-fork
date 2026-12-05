@@ -803,6 +803,49 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('console: clear empties the buffer', log.lines.length === 0 && log.view('all').length === 0);
 }
 
+/* --- camera anchored zoom (1.74) ---
+ * The pinch gesture must keep the world point under the fingers fixed;
+ * the pre-1.74 code only translated by the centre delta, so the zoom
+ * itself slid the content away (≈70 px at 1.5×, fingers still). */
+{
+  const { Camera } = await import('../js/render.js');
+  const view = { w: 1024, h: 768 };
+  const mk = () => { const c = new Camera(); c.zoom = 1; c.x = 640; c.y = 300; return c; };
+
+  const c1 = mk();
+  const w1 = c1.screenToWorld(300, 300, view);
+  c1.zoomAnchored(1.5, 300, 300, 300, 300, view);
+  const w2 = c1.screenToWorld(300, 300, view);
+  check('camera: zoom about a still point keeps the world point under it',
+    Math.abs(w2.x - w1.x) < 1e-6 && Math.abs(w2.y - w1.y) < 1e-6 && c1.zoom === 1.5,
+    `${w1.x},${w1.y} -> ${w2.x},${w2.y}`);
+
+  // A pinch whose centre also moves: the anchored world point must land
+  // under the NEW centre (content follows the fingers).
+  const c2 = mk();
+  const w3 = c2.screenToWorld(300, 300, view);
+  c2.zoomAnchored(1.5, 300, 300, 420, 260, view);
+  const w4 = c2.screenToWorld(420, 260, view);
+  check('camera: anchored zoom follows a moving centre',
+    Math.abs(w4.x - w3.x) < 1e-6 && Math.abs(w4.y - w3.y) < 1e-6);
+
+  // Zoom limits still hold, and the anchor survives the clamp.
+  const c3 = mk();
+  c3.zoomAnchored(99, 500, 400, 500, 400, view);
+  check('camera: anchored zoom clamps to 3.5', c3.zoom === 3.5);
+  const c4 = mk();
+  c4.zoomAnchored(0.0001, 500, 400, 500, 400, view);
+  check('camera: anchored zoom clamps to 0.2', c4.zoom === 0.2);
+
+  // No-op / bad input must not move the camera.
+  const c5 = mk();
+  c5.zoomAnchored(1, 10, 10, 10, 10, view);
+  check('camera: anchored zoom is a no-op at the same zoom', c5.zoom === 1 && c5.x === 640 && c5.y === 300);
+  const c6 = mk();
+  c6.zoomAnchored(NaN, 10, 10, 10, 10, view);
+  check('camera: anchored zoom ignores non-finite input', c6.zoom === 1 && c6.x === 640 && c6.y === 300);
+}
+
 /* --- console drawer height clamp (1.65) --- */
 {
   check('console: drawer height clamps at the floor Ryan marked (17% of stage)', clampDrawerHeight(40, 1000) === 170);
@@ -831,9 +874,17 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('cmd: spawn box accepts w h', boxWH.args.width === 120 && boxWH.args.height === 30);
   check('cmd: a single box size makes a square', P('spawn box 300 400 90').args.width === 90
     && P('spawn box 300 400 90').args.height === 90);
-  check('cmd: spawn coordinates clamp to the stage', P('spawn ball -50 9999').args.x === 0
+  // 1.74: the clamp keeps the body clear of the walls (inner faces at
+  // 40 / 1240), not of the 0..1280 frame — spawning inside a wall made
+  // the solver eject the body through it and out of the world.
+  check('cmd: spawn x clamps to the walls, not the frame', P('spawn ball -50 9999').args.x === 60
     && P('spawn ball -50 9999').args.y === 540
-    && P('spawn box 5000 -20').args.x === 1280 && P('spawn box 5000 -20').args.y === 0);
+    && P('spawn box 5000 -20').args.x === 1210 && P('spawn box 5000 -20').args.y === 0);
+  check('cmd: the x clamp accounts for the body width', P('spawn ball 0 200 40').args.x === 80
+    && P('spawn box 0 200 200 40').args.x === 140
+    && P('spawn box 1280 200 200 40').args.x === 1140);
+  check('cmd: a body too wide for the interior is centred', P('spawn ball 0 200 3000').args.x === 640
+    && P('spawn box 0 200 4000 60').args.x === 640);
   check('cmd: spawn coordinates default to 640, 200', P('spawn ball').args.x === 640 && P('spawn ball').args.y === 200
     && P('spawn ball 100').args.x === 100 && P('spawn ball 100').args.y === 200
     && P('spawn box').args.x === 640 && P('spawn box').args.y === 200);

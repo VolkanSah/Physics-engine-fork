@@ -118,8 +118,19 @@ const STAT_FIELDS = [
  * fail). Coordinates are clamped to the stage here — not in the
  * executor — so the clamp is unit-testable. */
 
+/* 1.74: the spawn box is the scene's INTERIOR, not the 0..W frame.
+ * The default scene's walls sit at x = 20 and x = 1260 with width 40,
+ * so their inner faces are at 40 / 1240; the ground's top is at 540.
+ * The old clamp used 0..1280, which put the body's centre inside the
+ * wall — the solver then ejected it THROUGH the wall and it fell out
+ * of the world for good (`spawn ball 0 200` ended at y = 1596 and
+ * still falling). The clamp now keeps the body's half-width clear of
+ * the walls; the ground edge stays as it was (a body dropped on the
+ * line is pushed out by the solver, which is harmless). */
 export const CMD_STAGE_W = 1280;
 export const CMD_STAGE_H = 540;
+export const CMD_STAGE_MIN_X = 40;
+export const CMD_STAGE_MAX_X = 1240;
 export const CMD_DEFAULT_X = 640;
 export const CMD_DEFAULT_Y = 200;
 export const CMD_DEFAULT_RADIUS = 20;
@@ -137,6 +148,17 @@ export const GRAVITY_PRESETS = {
 };
 
 const clampTo = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Centre x for a spawn, keeping a body of half-width `half` clear of
+ *  both walls. A body too wide for the interior is centred instead of
+ *  being pushed into a wall it cannot clear (1.74). */
+function clampSpawnX(vals, half) {
+  const want = vals.length >= 1 ? vals[0] : CMD_DEFAULT_X;
+  const lo = CMD_STAGE_MIN_X + half;
+  const hi = CMD_STAGE_MAX_X - half;
+  if (hi < lo) return (CMD_STAGE_MIN_X + CMD_STAGE_MAX_X) / 2;
+  return clampTo(want, lo, hi);
+}
 
 /** Number() or null — '' and non-finite values are rejected. */
 function toNumber(tok) {
@@ -171,18 +193,21 @@ export function parseConsoleCommand(text) {
       vals.push(v);
     }
     // Coordinates default to the stage centre-top (640, 200); one
-    // coordinate keeps the other default.
-    const x = vals.length >= 1 ? clampTo(vals[0], 0, CMD_STAGE_W) : CMD_DEFAULT_X;
-    const y = vals.length >= 2 ? clampTo(vals[1], 0, CMD_STAGE_H) : CMD_DEFAULT_Y;
+    // coordinate keeps the other default. The x clamp is size-aware so
+    // the body never starts inside a wall (1.74) — see clampSpawnX.
     if (kind === 'ball') {
       const radius = vals.length >= 3 ? vals[2] : CMD_DEFAULT_RADIUS;
       if (radius < 1) return { error: 'console.errSize' };
+      const x = clampSpawnX(vals, radius);
+      const y = vals.length >= 2 ? clampTo(vals[1], 0, CMD_STAGE_H) : CMD_DEFAULT_Y;
       return { cmd, args: { kind, x, y, radius } };
     }
     // A single size makes a square; the default is 60x60.
     const w = vals.length >= 3 ? vals[2] : CMD_DEFAULT_SIZE;
     const h = vals.length >= 4 ? vals[3] : w;
     if (w < 1 || h < 1) return { error: 'console.errSize' };
+    const x = clampSpawnX(vals, w / 2);
+    const y = vals.length >= 2 ? clampTo(vals[1], 0, CMD_STAGE_H) : CMD_DEFAULT_Y;
     return { cmd, args: { kind, x, y, width: w, height: h } };
   }
 

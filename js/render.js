@@ -15,6 +15,21 @@ export class Camera {
     this.x = 640; this.y = 300;
   }
   clampZoom() { this.zoom = Math.max(0.2, Math.min(3.5, this.zoom)); }
+  /** Anchored zoom (1.74): keep the world point that sits under the
+   *  screen point (sx0, sy0) and put it back under (sx1, sy1) after
+   *  zooming to `nextZoom` (clamped like clampZoom). The wheel passes
+   *  the same point twice — the world under the cursor must not move.
+   *  The pinch passes the old and the new finger centre, so the content
+   *  follows the fingers instead of sliding away from them. */
+  zoomAnchored(nextZoom, sx0, sy0, sx1, sy1, view) {
+    const z = Math.max(0.2, Math.min(3.5, nextZoom));
+    if (!(z > 0) || !(this.zoom > 0) || !view) return;
+    const wx = (sx0 - view.w / 2) / this.zoom + this.x;
+    const wy = (sy0 - view.h / 2) / this.zoom + this.y;
+    this.zoom = z;
+    this.x = wx - (sx1 - view.w / 2) / z;
+    this.y = wy - (sy1 - view.h / 2) / z;
+  }
 }
 
 const COLORS = {

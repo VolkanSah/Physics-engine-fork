@@ -1073,9 +1073,17 @@ canvas.addEventListener('pointermove', (e) => {
   if (!gesture) return;
   if (gesture.kind === 'pinch' && pointers.size === 2) {
     const d = pinchDist(), c = pinchCenter();
-    if (gesture.d > 0) { camera.zoom *= d / gesture.d; camera.clampZoom(); }
-    camera.x -= (c.x - gesture.cx) / camera.zoom;
-    camera.y -= (c.y - gesture.cy) / camera.zoom;
+    // 1.74: anchor the zoom on the fingers, exactly like the wheel path
+    // (see Camera.zoomAnchored). The old code only translated by the
+    // centre delta, so the zoom itself slid the scene away from the
+    // fingers — pinching off-centre moved the content by tens of pixels
+    // even with both fingers still.
+    const rect = canvas.getBoundingClientRect();
+    if (gesture.d > 0) {
+      camera.zoomAnchored(camera.zoom * d / gesture.d,
+        gesture.cx - rect.left, gesture.cy - rect.top,
+        c.x - rect.left, c.y - rect.top, renderer.view);
+    }
     gesture.d = d; gesture.cx = c.x; gesture.cy = c.y;
     updateZoomLabel();
     return;
@@ -1215,7 +1223,6 @@ function finalizeCreate() {
 
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const before = toWorld(e);
   // Proportional zoom (1.55): the old sign-only step (×1.1 / ×0.9 per
   // event, ignoring magnitude) made trackpads unusable — a pinch or a
   // two-finger scroll fires dozens of small-delta events per second,
@@ -1227,10 +1234,11 @@ canvas.addEventListener('wheel', (e) => {
   const delta = e.deltaY * unit;
   const gain = e.ctrlKey ? 0.006 : 0.0016;
   const f = Math.min(2, Math.max(0.5, Math.exp(-delta * gain)));
-  camera.zoom *= f;
-  camera.clampZoom();
-  const after = toWorld(e);
-  camera.x += before.x - after.x; camera.y += before.y - after.y;
+  // 1.74: the anchored-zoom math lives in Camera so the wheel and the
+  // pinch share one implementation (they had drifted apart).
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+  camera.zoomAnchored(camera.zoom * f, sx, sy, sx, sy, renderer.view);
   updateZoomLabel();
 }, { passive: false });
 
