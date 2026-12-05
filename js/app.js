@@ -18,7 +18,7 @@ import { PF_VERSION } from './pf/pf-config.js';
 import * as store from './storage.js';
 import { presetScenes3D, defaultScene3D } from './scene3d.js';
 import { initLab3D, setLab3DActive, lab3DLoadScene, lab3DCurrentName, lab3DRename } from './lab3d.js';
-import { t, getLang, setLang, applyI18n, presetDisplayName, syncLangFromStorage } from './i18n.js';
+import { t, getLang, setLang, applyI18n, presetDisplayName, syncLangFromStorage, esc } from './i18n.js';
 
 /* Feature flags.
  * FEATURE_3D: Ryan asked on 2026-11-01 to HIDE all 3D content without deleting
@@ -342,7 +342,11 @@ const panel = new Panel($('panelBody'), {
       case 'lockRotation': world.setLockRotation(b, value); break;
     }
     recBodyProps(b);
-    panel.refreshBody(liveOf(b));
+    // 1.74: the Objects list shows type and static flag, so a static toggle
+    // has to reach it. Position/velocity edits do not — rebuilding on those
+    // would fight the drag and the live readout.
+    if (key === 'isStatic') { panel.mode = null; refreshPanel(); }
+    else panel.refreshBody(liveOf(b));
     pushHistorySoon(); scheduleAutosave();
   },
   onToggleStaticDrag(id) {
@@ -397,10 +401,11 @@ const panel = new Panel($('panelBody'), {
     const b = selectedBody(); if (!b) return;
     const patch = { [key]: key === 'sides' ? Math.round(value) : value };
     const nb = world.resize(b, patch);
+    if (!nb) return;
     recBodyProps(nb);
     selectedId = world.dataIdOf(nb);
     panel.selectedId = null; // force form rebuild with new size values
-    refreshPanel();
+    refreshPanel();          // the Objects row prints the new size too
     pushHistorySoon(); scheduleAutosave();
   },
   onSceneProp(key, value) {
@@ -458,6 +463,10 @@ const panel = new Panel($('panelBody'), {
     const b = selectedBody(); if (!b) return;
     world.renameBody(b, name);
     recBodyProps(b);
+    // 1.74: the Objects list renders the name, so it has to be rebuilt —
+    // without this the row kept showing the old label until the next
+    // selection change.
+    refreshPanel();
     pushHistorySoon(); scheduleAutosave();
     toast(name ? t('msg.renamed', { name }) : t('msg.nameCleared'));
   },
@@ -1631,7 +1640,7 @@ function renderSceneNav() {
     entry.className = 'scene-card';
     entry.innerHTML = `<div class="scene-card-body">
         <div class="scene-card-name">3D 实验室<span class="badge badge-3d">3D</span></div>
-        <div class="scene-sub">${auto3 ? `上次进度「${auto3.name}」 · ${auto3.bodies.length} 个物体` : '三维刚体物理：方块、球体、斜坡与堆叠'}</div>
+        <div class="scene-sub">${auto3 ? `上次进度「${esc(auto3.name)}」 · ${auto3.bodies.length} 个物体` : '三维刚体物理：方块、球体、斜坡与堆叠'}</div>
         <div class="scene-card-actions"><button class="mini-btn primary">进入 3D 实验室</button></div>
       </div>`;
     entry.querySelector('button').addEventListener('click', () => { closeSceneNav(); setAppMode('3d'); });

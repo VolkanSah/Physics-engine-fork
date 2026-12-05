@@ -8,7 +8,15 @@ import { PF_VERSION } from './pf/pf-config.js';
 import { L, getLang } from './i18n.js';
 
 /** MotionLab app version — the single source of truth for the app version. */
-export const APP_VERSION = '1.74';
+export const APP_VERSION = '1.75';
+
+/** Upper bound for Gravitation G — the scene panel's slider and number box
+ *  both use it, and scene.js clamps imports to the same value. */
+export const G_MAX = 500;
+
+/** Hinge motor speed bound (rad/step) — engine and validateScene both use
+ *  ±0.3; the panel slider must show the same range. */
+export const HINGE_MOTOR_MAX = 0.3;
 
 const fmt = (n, d = 2) => {
   const v = Number(n);
@@ -75,8 +83,16 @@ export class Panel {
   }
 
   _collectInputs() {
+    // A key may be shared by two controls (the G slider + its number box), so
+    // the map holds every match, not just the last one.
     this.inputs.clear();
-    this.root.querySelectorAll('[data-key]').forEach((n) => this.inputs.set(n.dataset.key, n));
+    this.root.querySelectorAll('[data-key]').forEach((n) => {
+      const k = n.dataset.key;
+      const cur = this.inputs.get(k);
+      if (!cur) this.inputs.set(k, n);
+      else if (Array.isArray(cur)) cur.push(n);
+      else this.inputs.set(k, [cur, n]);
+    });
   }
 
   _wireNumbers(scope, handler) {
@@ -111,7 +127,11 @@ export class Panel {
     const flist = Array.isArray(fluids) ? fluids : [];
     const wlist = Array.isArray(winds) ? winds : [];
     const elist = Array.isArray(emitters) ? emitters : [];
-    const sig = list.map((b) => b.id).join(',') + '|' + flist.map((f) => `${f.id}:${f.density}`).join(',') + '|' + wlist.map((w) => `${w.id}:${w.vx},${w.vy}`).join(',') + '|' + elist.map((e) => `${e.id}:${e.rate},${e.kind},${e.enabled}`).join(',') + '|seed:' + (settings.seed ?? '') + '|be:' + (this.backendId || 'matter');
+    // 1.74: the signature only carried body ids, so renaming a body, toggling
+    // static or resizing it left the Objects list showing the old text — the
+    // panel kept its "nothing changed, just patch the counts" fast path. The
+    // list row renders name, type and static flag, so all three are in it now.
+    const sig = list.map((b) => `${b.id}:${b.label || ''}:${b.type}:${b.isStatic ? 1 : 0}:${b.width}x${b.height},${b.radius}`).join(',') + '|' + flist.map((f) => `${f.id}:${f.density}`).join(',') + '|' + wlist.map((w) => `${w.id}:${w.vx},${w.vy}`).join(',') + '|' + elist.map((e) => `${e.id}:${e.rate},${e.kind},${e.enabled}`).join(',') + '|seed:' + (settings.seed ?? '') + '|be:' + (this.backendId || 'matter');
     if (this.mode === 'scene' && this.root.childElementCount && this._sceneSig === sig) { this.refreshScene(settings, list.length); return; }
     this._sceneSig = sig;
     this.mode = 'scene'; this.selectedId = null; this.selectedFluidId = null; this.selectedWindId = null; this.selectedHingeId = null; this.selectedEmitterId = null; this.selectedSpringId = null;
@@ -150,9 +170,13 @@ export class Panel {
     r.appendChild(seedRow);
     r.appendChild(title(L('世界效应 · 引力、浮力与风场', 'World Effects · Gravitation, Fluids & Wind')));
     r.appendChild(el(`<p class="empty-note">${L('万有引力让所有物体两两相吸（牛顿公式，连地面和墙壁也会参与），适合行星轨道类实验；建议同时关掉上面的普通重力，或直接载入「万有引力轨道」预设。G = 0 即关闭。', 'Pairwise gravitation pulls every body toward every other (Newton\'s law — floors and walls join in), ideal for planetary orbits. Turn regular gravity off above, or load the "Orbital Gravitation" preset. G = 0 disables it.')}</p>`));
-    r.appendChild(sliderField(L('万有引力 Gravitation G', 'Gravitation G'), 'gravitation', settings.gravitation || 0, 0, 60, 1));
+    // 1.74: the slider and the number box share data-key="gravitation", so
+    // they must share a range too — they were 0–60 and 0–500, and typing
+    // 400 into the box left the slider pinned at 60 (the drag then snapped
+    // the value back). One range, G_MAX, for both.
+    r.appendChild(sliderField(L('万有引力 Gravitation G', 'Gravitation G'), 'gravitation', settings.gravitation || 0, 0, G_MAX, 1));
     r.appendChild(row(
-      numField(L('引力强度 G', 'Gravitation G'), 'gravitation', settings.gravitation || 0, { step: 1, min: 0, max: 500 }),
+      numField(L('引力强度 G', 'Gravitation G'), 'gravitation', settings.gravitation || 0, { step: 1, min: 0, max: G_MAX }),
       numField(L('软化 Softening', 'Softening'), 'gravitationSoftening', settings.gravitationSoftening ?? 100, { step: 10, min: 0, max: 2000 }),
     ));
     r.appendChild(el(`<p class="empty-note">${L('流体区域提供浮力：密度比流体小的物体浮起、大的沉底。点「添加」放一个默认水池，再点选蓝色区域编辑它的密度与范围；区域在画布上可以直接拖动改位置。', 'Fluid regions provide buoyancy: bodies less dense than the fluid float, denser ones sink. Add a default pool, then click the blue region to edit its density and size — and drag regions on the canvas to move them.')}</p>`));
@@ -222,7 +246,9 @@ export class Panel {
       for (const b of list) {
         const rowEl = el(`<button class="obj-row"><span class="o-name"></span><span class="o-type"></span></button>`);
         rowEl.querySelector('.o-name').textContent = b.label || b.type;
-        rowEl.querySelector('.o-type').textContent = b.type + (b.isStatic ? L(' · 静态', ' · static') : '');
+        rowEl.querySelector('.o-type').textContent = b.type
+          + (b.type === 'circle' ? ` · r${Math.round(b.radius)}` : ` · ${Math.round(b.width)}×${Math.round(b.height)}`)
+          + (b.isStatic ? L(' · 静态', ' · static') : '');
         rowEl.addEventListener('click', () => this.cb.onSelectBody(b.id));
         const del = el(`<span class="tb-btn icon o-del">${icon('trash', 16)}</span>`);
         del.addEventListener('click', (e) => { e.stopPropagation(); this.cb.onDeleteBody(b.id); });
@@ -243,6 +269,9 @@ export class Panel {
     if (eg) eg.textContent = this.engineLabel();
     this._setIfIdle('gravityX', settings.gravityX); this._setIfIdle('gravityY', settings.gravityY);
     this._setIfIdle('speed', settings.speed);
+    // 1.74: G was missing here, so a preset chip (or an undo) changed the
+    // value without the panel showing it.
+    this._setIfIdle('gravitation', settings.gravitation || 0);
   }
 
   showBody(data, live) {
@@ -408,7 +437,10 @@ export class Panel {
     const aName = aLabel === null || aLabel === undefined ? L('固定铰座（世界）', 'Fixed mount (world)') : aLabel;
     r.appendChild(el(`<p class="empty-note"><strong>${aName}</strong> ⟷ <strong>${bLabel || hinge.bodyB}</strong></p>`));
     const rpm = Math.abs(hinge.motorSpeed) * 573;
-    r.appendChild(sliderField(L('马达速度 Motor（弧度/步）', 'Motor speed (rad/step)'), 'hmotor', hinge.motorSpeed, -0.15, 0.15, 0.005));
+    // 1.74: the slider was capped at ±0.15 while the engine and validateScene
+    // both allow ±0.3, so a motor imported at 0.25 showed as 0.15 and the
+    // first touch of the slider snapped it down.
+    r.appendChild(sliderField(L('马达速度 Motor（弧度/步）', 'Motor speed (rad/step)'), 'hmotor', hinge.motorSpeed, -HINGE_MOTOR_MAX, HINGE_MOTOR_MAX, 0.005));
     r.appendChild(el(`<p class="empty-note">${L(`当前约 ${rpm.toFixed(0)} 转/分（${hinge.motorSpeed > 0 ? '顺时针' : hinge.motorSpeed < 0 ? '逆时针' : '已停转'}）。`, `Currently ≈ ${rpm.toFixed(0)} rpm (${hinge.motorSpeed > 0 ? 'clockwise' : hinge.motorSpeed < 0 ? 'counter-clockwise' : 'stopped'}).`)}</p>`));
     const rowBtns = el('<div class="btn-row"></div>');
     const stop = el(`<button class="btn">${L('停转', 'Stop')}</button>`);
@@ -541,8 +573,17 @@ export class Panel {
   }
 
   _setIfIdle(key, value) {
+    // 1.74: one data-key can now appear on more than one control (the G
+    // slider and its number box), so every match gets patched, not just the
+    // last one _collectInputs saw.
     const inp = this.inputs.get(key);
-    if (inp && document.activeElement !== inp && inp.type !== 'checkbox') inp.value = fmt(value, 4);
+    if (!inp) return;
+    for (const n of (Array.isArray(inp) ? inp : [inp])) {
+      if (document.activeElement === n || n.type === 'checkbox') continue;
+      n.value = fmt(value, 4);
+      const valEl = n.closest('.field')?.querySelector('[data-val]');
+      if (valEl) valEl.textContent = fmt(value);
+    }
   }
 
   /** Patch live readouts (position / velocity / angle / mass) without stealing focus. */
@@ -643,9 +684,11 @@ export function renderSettings(root, ui, cb) {
   wrap.appendChild(clear);
   wrap.appendChild(title(L('关于', 'About')));
   // Backend picker (1.41): rendered from the engine's own BACKENDS
-  // registry — matter is the default, native is the self-developed
-  // experimental solver. Switching rebuilds the world on the chosen
-  // solver and replays the current scene (handled by the app via cb).
+  // registry — matter is the default, native (Impulse) is the
+  // self-developed solver, stable since 1.12.10 (the 'experimental' label
+  // below is only for a backend that still carries that status). Switching
+  // rebuilds the world on the chosen solver and replays the current scene
+  // (handled by the app via cb).
   const backendRow = el('<div class="switch-row"><span>' + L('物理引擎后端', 'Physics backend') + '</span></div>');
   const backendSel = el('<select aria-label="backend"></select>');
   for (const b of ENGINE_BACKENDS) {
@@ -673,7 +716,7 @@ export function renderSettings(root, ui, cb) {
     <label class="switch"><input type="checkbox" ${(cb.sleepingEnabled !== false) ? 'checked' : ''}><i></i></label></div>`);
   sleepRow.querySelector('input').addEventListener('change', (ev) => { if (cb.onEngineSleep) cb.onEngineSleep(ev.target.checked); });
   wrap.appendChild(sleepRow);
-  wrap.appendChild(el(`<p class="empty-note">${L('关掉睡眠后，静止的堆会慢慢抖动（求解器残差）；缓解版后端能撑更久。调试用，默认开。', 'With sleeping off, resting stacks slowly jitter (solver residual); the mitigation fork holds them longer. A debug switch; on by default.')}</p>`));
+  wrap.appendChild(el(`<p class="empty-note">${L('关掉睡眠后，静止的堆会慢慢抖动（摩擦求解器残差）。调试用，默认开。', 'With sleeping off, resting stacks slowly jitter (friction solver residual). A debug switch; on by default.')}</p>`));
   const matterVersion = (typeof window !== 'undefined' && window.Matter && window.Matter.version) || '0.20.0';
   wrap.appendChild(el(`<p class="empty-note">${L(`MotionLab ${APP_VERSION} · PhysicsEngine ${ENGINE_VERSION} · Matter.js ${matterVersion} · PFLab ${PF_VERSION} · 纯静态部署（GitHub Pages）· 无后端、无 API Key；自研后端 Impulse（冲量），内部代号 Native67。快捷键：空格 运行/暂停 · Ctrl+Z/Y 撤销/重做 · Ctrl+S 保存 · Ctrl+D 复制物体 · 方向键 微调位置 · R 旋转 15° · Delete 删除。`, `MotionLab ${APP_VERSION} · PhysicsEngine ${ENGINE_VERSION} · Matter.js ${matterVersion} · PFLab ${PF_VERSION} · Fully static (GitHub Pages) · no backend, no API key; self-developed backend Impulse, internal codename Native67. Shortcuts: Space run/pause · Ctrl+Z/Y undo/redo · Ctrl+S save · Ctrl+D duplicate body · Arrow keys nudge · R rotate 15° · Delete remove.`)}</p>`));
   root.appendChild(wrap);

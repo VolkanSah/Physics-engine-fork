@@ -306,7 +306,7 @@ const num = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
 export const BODY_KINDS = ['circle', 'rect', 'polygon'];
 
 /** PhysicsEngine core version — the single source of truth for the core. */
-export const VERSION = '1.13.5';
+export const VERSION = '1.13.6';
 
 /* ============================================================================
    Backends (1.11.0) — the solver behind this API is pluggable.
@@ -331,7 +331,7 @@ export const BACKENDS = [
   },
   {
     id: 'native', name: 'Impulse', status: 'stable', since: '1.12.0',
-    summary: 'A self-developed solver written for this API (sequential impulses with a 2x2 normal+friction block solve since 1.13.4, warm starting, sleeping, SAT + face-clipping contacts). Experimental since 1.12.0: covers the full API surface, validated by its own behaviour suite; Matter remains the default.',
+    summary: 'A self-developed solver written for this API (sequential impulses with a 2x2 normal+friction block solve since 1.13.4, warm starting, sleeping, SAT + face-clipping contacts). Landed as experimental in 1.12.0 and graduated to stable in 1.12.10: covers the full API surface, validated by its own behaviour suite; Matter remains the default.',
   },
 ];
 
@@ -682,6 +682,7 @@ export class PhysicsEngine {
     this._magnets.clear();
     this._magnetCache = null;
     this._fluids.clear();
+    this._fluidFlow.clear(); // 1.74: clear() left the flow cache behind too
     this._winds.clear();
     this._emitters.clear();
     this.endDrag();
@@ -1595,7 +1596,14 @@ export class PhysicsEngine {
    * see fluidFlow(id) for the effective flow. Returns a copy.
    */
   addFluid(partial = {}) {
-    const rec = {
+    const rec = this._fluidRecord(partial);
+    this._fluids.set(rec.id, rec);
+    return { ...rec };
+  }
+  /** Normalised fluid record. Split out of addFluid so updateFluid can reuse
+   *  the exact same clamps (1.74). */
+  _fluidRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `fluid-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       width: Math.max(1, num(partial.width, 200)), height: Math.max(1, num(partial.height, 200)),
@@ -1604,11 +1612,27 @@ export class PhysicsEngine {
       vx: Math.min(16, Math.max(-16, num(partial.vx, 0))),
       vy: Math.min(16, Math.max(-16, num(partial.vy, 0))),
     };
-    this._fluids.set(rec.id, rec);
+  }
+  /** Replace a fluid's fields WITHOUT changing its place in the list (1.74).
+   *  The Map's insertion order is the region's z-order: the host used to
+   *  remove + re-add, which moved an edited region to the top, so editing a
+   *  lower pool made it draw over — and get picked before — the one above.
+   *  Map.set on an existing key keeps the key's position, so this is order
+   *  preserving by construction. */
+  updateFluid(id, patch) {
+    const cur = this._fluids.get(id);
+    if (!cur) return null;
+    const rec = this._fluidRecord({ ...cur, ...patch, id });
+    this._fluids.set(id, rec);
+    this._fluidFlow.delete(id); // the cached effective flow belongs to the old fields
     return { ...rec };
   }
-  removeFluid(id) { return this._fluids.delete(id); }
-  clearFluids() { this._fluids.clear(); }
+  removeFluid(id) {
+    const ok = this._fluids.delete(id);
+    this._fluidFlow.delete(id); // 1.74: fluidFlow() used to answer for a deleted region
+    return ok;
+  }
+  clearFluids() { this._fluids.clear(); this._fluidFlow.clear(); }
   fluidById(id) { const f = this._fluids.get(id); return f ? { ...f } : null; }
   /** All fluid regions (copies), in insertion order. */
   fluids() { return [...this._fluids.values()].map((f) => ({ ...f })); }
@@ -1734,7 +1758,12 @@ export class PhysicsEngine {
    * Returns the stored record (a copy).
    */
   addWind(partial = {}) {
-    const rec = {
+    const rec = this._windRecord(partial);
+    this._winds.set(rec.id, rec);
+    return { ...rec };
+  }
+  _windRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `wind-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       width: Math.max(1, num(partial.width, 400)), height: Math.max(1, num(partial.height, 240)),
@@ -1744,7 +1773,13 @@ export class PhysicsEngine {
       gust: Math.min(0.9, Math.max(0, num(partial.gust, 0))),
       gustPeriod: Math.min(30, Math.max(2, num(partial.gustPeriod, 6))),
     };
-    this._winds.set(rec.id, rec);
+  }
+  /** In-place wind update, order preserving (1.74) — see updateFluid. */
+  updateWind(id, patch) {
+    const cur = this._winds.get(id);
+    if (!cur) return null;
+    const rec = this._windRecord({ ...cur, ...patch, id });
+    this._winds.set(id, rec);
     return { ...rec };
   }
   removeWind(id) { return this._winds.delete(id); }
@@ -1777,7 +1812,13 @@ export class PhysicsEngine {
    * enabled = true }. Returns the stored record (a copy).
    */
   addEmitter(partial = {}) {
-    const rec = {
+    const rec = this._emitterRecord(partial);
+    this._emitters.set(rec.id, rec);
+    this._emitChange();
+    return { ...rec };
+  }
+  _emitterRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `emitter-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       angle: num(partial.angle, 0),
@@ -1788,7 +1829,13 @@ export class PhysicsEngine {
       cap: Math.min(200, Math.max(1, Math.round(num(partial.cap, 60)))),
       enabled: partial.enabled !== false,
     };
-    this._emitters.set(rec.id, rec);
+  }
+  /** In-place emitter update, order preserving (1.74) — see updateFluid. */
+  updateEmitter(id, patch) {
+    const cur = this._emitters.get(id);
+    if (!cur) return null;
+    const rec = this._emitterRecord({ ...cur, ...patch, id });
+    this._emitters.set(id, rec);
     this._emitChange();
     return { ...rec };
   }

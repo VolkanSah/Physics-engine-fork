@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- MotionLab 1.37 -->
+<!-- MotionLab 1.75 -->
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -11,7 +11,7 @@
 <meta property="og:title" content="MotionLab — 2D Physics Sandbox">
 <meta property="og:description" content="A browser-based 2D physics sandbox and a reusable open-source physics core: gravitation, fluid buoyancy, magnetism, hinges & motors, seeded RNG, platform-fighter lab. Open and play — no build, no backend.">
 <meta property="og:url" content="https://xieyuke2026-cpu.github.io/Physics-engine/">
-<link rel="stylesheet" href="css/style.css?v=1.74">
+<link rel="stylesheet" href="css/style.css?v=1.75">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='25' fill='%232f6db3'/%3E%3Cpath d='M15 45 Q29 15 46 23' stroke='white' stroke-width='4.6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='50' cy='24.5' r='4.2' fill='white'/%3E%3C/svg%3E">
 </head>
 <!-- no-3d: structural guard while FEATURE_3D=false (js/app.js). The CSS rules
@@ -528,11 +528,11 @@ PFEngine.tune({ attack: { damage: 9 } });</pre>
           <div id="inspBody"></div>
         </section>
         <section id="navWhatsNew">
-          <div class="panel-title"><span class="dot"></span><span data-i18n-text="hub.whatsnew">本版更新</span><span class="whatsnew-ver">1.74</span></div>
+          <div class="panel-title"><span class="dot"></span><span data-i18n-text="hub.whatsnew">本版更新</span><span class="whatsnew-ver">1.75</span></div>
           <div class="whatsnew-card">
-            <p data-i18n-text="hub.whatsnew.b1">控制台 spawn 不会再把球生在墙里飞出世界，也会遵守挑战的预算和阶段</p>
-            <p data-i18n-text="hub.whatsnew.b2">捏合缩放跟住手指了；撤销不再悄悄退出挑战，恢复出厂连挑战进度一起清</p>
-            <p data-i18n-text="hub.whatsnew.b3">全量测试 856 项通过；引擎 1.13.5；旧回放不受影响</p>
+            <p data-i18n-text="hub.whatsnew.b1">场景面板的 G 滑块和数字框终于同步了，改流体/风场不再把它顶到最上层；改名、切静态、改尺寸后物体列表立刻跟上</p>
+            <p data-i18n-text="hub.whatsnew.b2">分享链接解压到上限就中断（挡住压缩炸弹）；删掉流体后不再报告旧流速；铰链马达滑块放开到引擎真正的 ±0.3</p>
+            <p data-i18n-text="hub.whatsnew.b3">全量测试 880 项通过；引擎 1.13.6；旧回放不受影响</p>
           </div>
         </section>
       </aside>
@@ -605,6 +605,6 @@ PFEngine.tune({ attack: { damage: 9 } });</pre>
 
 <script src="vendor/matter.min.js"></script>
 <script src="vendor/three.min.js"></script>
-<script type="module" src="js/app.js?v=1.74"></script></script>
+<script type="module" src="js/app.js?v=1.75"></script></script>
 </body>
 </html>
