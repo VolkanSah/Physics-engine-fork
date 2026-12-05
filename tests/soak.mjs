@@ -1,13 +1,28 @@
-/* MotionLab memory soak test (1.39) — run: node --expose-gc tests/soak.mjs
+/* MotionLab memory soak test (1.39) — run: node tests/soak.mjs
    Boots the real app in jsdom and churns it the way a long classroom
    session would: load a dense preset, run it, add a body, undo/redo,
    switch scenes, repeat. The leak question is answered with counts,
    not impressions: after every cycle the world must return to exactly
    the same body counts, and the DOM node count / localStorage size /
    JS heap (after GC) must not trend upward. A bounded spike (e.g. the
-   GIF recorder's frames) is not a leak; a rising floor is. */
+   GIF recorder's frames) is not a leak; a rising floor is.
+
+   (1.74) The heap reading needs a real GC, which needs --expose-gc, so
+   the script now re-execs itself with that flag. Without it gc() was a
+   no-op and heapUsed measured uncollected garbage: the same unchanged
+   tree read 41, 51 and 166MB at round 8, which is why this one check has
+   flaked on and off since 1.61 (see TEST-REPORT.md). */
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+
+if (typeof globalThis.gc !== 'function' && !process.env.MOTIONLAB_SOAK_CHILD) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['--expose-gc', ...process.argv.slice(1)], {
+    stdio: 'inherit',
+    env: { ...process.env, MOTIONLAB_SOAK_CHILD: '1' },
+  });
+  process.exit(r.status === null ? 1 : r.status);
+}
 
 const require = createRequire(import.meta.url);
 const localRequire = createRequire(import.meta.url);
@@ -64,9 +79,19 @@ const storageKB = () => {
   }
   return n / 1024;
 };
-const heapMB = () => {
-  if (typeof globalThis.gc === 'function') globalThis.gc();
-  return process.memoryUsage().heapUsed / 1048576;
+// One gc() leaves the young generation alive, and heapUsed then reads tens of
+// MB high. Collect twice (young gen, then the survivors), and take the LOWEST
+// of a few reads: the floor is what a leak is measured against, so an unlucky
+// sample must not fail the build. (1.74)
+const heapMB = (reads = 5) => {
+  const gc = globalThis.gc;
+  let best = Infinity;
+  for (let i = 0; i < reads; i++) {
+    if (typeof gc === 'function') { gc(); gc(); }
+    const mb = process.memoryUsage().heapUsed / 1048576;
+    if (mb < best) best = mb;
+  }
+  return best;
 };
 const presetCard = (needle) => [...doc.querySelectorAll('#presetList .preset-card')]
   .find((c) => c.textContent.includes(needle));
