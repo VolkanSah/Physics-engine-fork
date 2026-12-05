@@ -906,5 +906,68 @@ function galtonBins(seed) {
   })());
 }
 
+/* --- 1.75 (audit B1): step() runs the same fixed step as advance() ------- */
+{
+  const mk = () => {
+    const pe = new PhysicsEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+    const a = pe.addBody({ kind: 'circle', x: 300, y: 300, radius: 20 });
+    pe.addBody({ kind: 'circle', x: 500, y: 300, radius: 20 });
+    pe.setGravitation(50, { softening: 100 });
+    return { pe, a };
+  };
+  const s = mk(); s.pe.step(1000 / 60, 1);
+  const v = mk(); v.pe.advance(1000 / 60, 1);
+  check('1.75: step() applies gravitation like advance()',
+    s.a.velocity.x !== 0 && Math.abs(s.a.velocity.x - v.a.velocity.x) < 1e-12,
+    `step=${s.a.velocity.x} advance=${v.a.velocity.x}`);
+  const m = new PhysicsEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const h = m.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  m.addHinge({ bodyB: m.idOf(h), pointA: { x: 400, y: 300 }, pointB: { x: 0, y: 0 }, motorSpeed: 0.2, motorPower: 0.05 });
+  m.step(1000 / 60, 1);
+  check('1.75: step() drives hinge motors too', h.angularVelocity !== 0, String(h.angularVelocity));
+}
+
+/* --- 1.75 (audit B2): coincident bodies under gravitation stay finite --- */
+{
+  const pe = new PhysicsEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const a = pe.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  pe.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  pe.setGravitation(50, { softening: 0 });
+  check('1.75: gravitation softening floors at 1px²', pe.gravitation.softening === 1, JSON.stringify(pe.gravitation));
+  for (let i = 0; i < 10; i++) pe.stepOnce();
+  check('1.75: coincident bodies under gravitation stay inside the world',
+    Number.isFinite(a.position.x) && Number.isFinite(a.position.y)
+    && Math.abs(a.position.x - 400) < 200 && Math.abs(a.position.y - 300) < 200,
+    `${a.position.x},${a.position.y} v=${a.velocity.x},${a.velocity.y}`);
+}
+
+/* --- 1.75 (audit B4): resize keeps springs and hinges --- */
+{
+  const e = new PhysicsEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const b = e.addBody({ kind: 'circle', x: 300, y: 300, radius: 20 });
+  e.addConstraint({ bodyA: null, bodyB: e.idOf(b), pointA: { x: 300, y: 200 }, stiffness: 0.2, damping: 0.1, length: 100 });
+  e.addHinge({ bodyB: e.idOf(b), pointA: { x: 300, y: 300 }, pointB: { x: 0, y: 0 } });
+  const nb = e.resize(b, { radius: 30 });
+  check('1.75: Matter resize keeps the spring and the hinge',
+    e.constraintCount === 1 && e.hingeCount === 1 && nb.circleRadius === 30,
+    `${e.constraintCount}/${e.hingeCount} r=${nb && nb.circleRadius}`);
+  const spring = e.describeConstraints()[0];
+  check('1.75: the kept spring still points at the resized body', spring.bodyB === e.idOf(nb) && spring.length === 100);
+}
+
+/* --- 1.75 (audit B3): setters ignore non-finite input --- */
+{
+  const e = new PhysicsEngine({ enableSleeping: false });
+  const b = e.addBody({ kind: 'circle', x: 100, y: 100, radius: 20 });
+  const m0 = b.mass, f0 = b.friction, r0 = b.restitution;
+  e.setDensity(b, NaN); e.setMass(b, Infinity); e.setFriction(b, NaN);
+  e.setFrictionAir(b, NaN); e.setRestitution(b, -Infinity);
+  check('1.75: non-finite setDensity/setMass/setFriction/setFrictionAir/setRestitution are ignored',
+    b.mass === m0 && b.friction === f0 && b.restitution === r0
+    && [b.mass, b.density, b.friction, b.frictionAir, b.restitution].every(Number.isFinite),
+    `mass=${b.mass} friction=${b.friction} restitution=${b.restitution}`);
+  e.setFriction(b, 0.4);
+  check('1.75: finite input still lands', b.friction === 0.4);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);

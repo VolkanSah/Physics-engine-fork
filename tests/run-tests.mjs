@@ -889,10 +889,17 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('v1.74: gravity still rejects a non-numeric vector', parseConsoleCommand('gravity a 1').error === 'console.errNumber'
     && parseConsoleCommand('gravity 1').error === 'console.errGravityArg');
 
+  // 1.75: an out-of-range gravity is now a validation ERROR rather than a
+  // silent clamp. The sceneData() clamp still stands behind it, so a path
+  // that skips validation (console, panel) cannot carry 1e9 through either.
   const big = defaultScene(); big.settings.gravityY = 1e9;
   const bv = validateScene(JSON.parse(JSON.stringify(big)));
-  check('v1.74: imported gravity is clamped, not carried through',
-    bv.ok && bv.scene.settings.gravityY === 3, bv.ok ? String(bv.scene.settings.gravityY) : JSON.stringify(bv.errors));
+  check('v1.75: out-of-range imported gravity is rejected',
+    !bv.ok && bv.errors.some((e) => e.includes('gravityY')), JSON.stringify(bv.errors));
+  check('v1.75: sceneData still clamps gravity on the way in',
+    sceneData({ settings: { gravityY: 1e9 } }).settings.gravityY === 3);
+  const edge = defaultScene(); edge.settings.gravityY = 3; edge.settings.gravityX = -3;
+  check('v1.75: gravity at exactly ±3 still validates', validateScene(JSON.parse(JSON.stringify(edge))).ok);
 
   const dup = defaultScene();
   dup.bodies.push({ ...dup.bodies[1], x: 100, y: 100 });

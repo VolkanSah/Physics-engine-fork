@@ -290,6 +290,11 @@ function matter() {
 const SPRING_K = 0.22;
 const SPRING_DAMP_F = 1;
 
+/** Smallest softening (px²) pairwise gravitation may use. ε = 0 makes
+ *  a = G·m·d/(d²+ε²)^1.5 singular at d = 0; 1 px² keeps the kick finite
+ *  when two bodies sit on the same point. Twin of the NativeEngine value. */
+const GRAV_MIN_SOFTENING = 1;
+
 function localToWorld(M, body, pt) {
   const c = Math.cos(body.angle), s = Math.sin(body.angle);
   return { x: body.position.x + pt.x * c - pt.y * s, y: body.position.y + pt.x * s + pt.y * c };
@@ -1232,12 +1237,19 @@ export class PhysicsEngine {
   /** Run exactly one fixed step (for step-through / tests). */
   stepOnce() { this._stepOnce(); }
 
-  /** Compatibility helper: advance a single chunk of dt (sub-stepped). */
+  /** Compatibility helper: advance a single chunk of dt, in whole fixed
+   *  steps. 1.75: this used to call _subStep directly, so a caller of
+   *  step() — the step button among them — skipped everything _stepOnce
+   *  does once per fixed step: gravitation, magnetism, hinge motors,
+   *  the orphan-sleeper probe and the emitters. The step button then
+   *  disagreed with Run (one whole step vs two half steps, and no pair
+   *  forces at all). Rounding the chunk to whole steps keeps the
+   *  behaviour identical to advance() at the same dt; a chunk shorter
+   *  than one fixed step still runs exactly one step, as before. */
   step(dtMs, speed = 1) {
     const total = Math.min(num(dtMs, 0), 50) * num(speed, 1);
-    const n = Math.max(1, Math.min(8, Math.ceil(total / this.fixedDt)));
-    const sub = total / n;
-    for (let i = 0; i < n; i++) this._subStep(sub);
+    const n = Math.max(1, Math.min(8, Math.round(total / this.fixedDt)));
+    for (let i = 0; i < n; i++) this._stepOnce();
   }
 
   _stepOnce() {
@@ -1387,7 +1399,14 @@ export class PhysicsEngine {
   setGravitation(G, opts = {}) {
     const g = num(G, 0);
     if (!(g > 0)) { this._gravitation = null; return; }
-    this._gravitation = { G: g, softening: Math.max(0, num(opts.softening, 100)) };
+    // 1.75: softening is a FLOOR, not just a default. a = G·m·d/(d²+ε²)^1.5
+    // is singular at d = 0, and ε = 0 let two coincident bodies read a
+    // velocity of ~6e19 px/step and leave the world for good. GRAV_MIN_SOFTENING
+    // is 1 px² — the body still separates, but the kick stays finite.
+    this._gravitation = {
+      G: g,
+      softening: Math.max(GRAV_MIN_SOFTENING, num(opts.softening, 100)),
+    };
   }
   /** Current gravitation config ({ G, softening }) or null when off. */
   get gravitation() { return this._gravitation ? { ...this._gravitation } : null; }
@@ -1470,7 +1489,11 @@ export class PhysicsEngine {
       Body.setVelocity(b, { x: b.velocity.x + kx, y: b.velocity.y + ky });
     };
     if (this._gravitation) {
-      const { G, softening } = this._gravitation;
+      const { G } = this._gravitation;
+      // 1.75: ε never reaches 0 (setGravitation floors it), so dSq is at
+      // least GRAV_MIN_SOFTENING even for two coincident bodies and the
+      // inverse-cube below stays finite.
+      const softening = Math.max(GRAV_MIN_SOFTENING, this._gravitation.softening);
       // Symmetric dynamic–dynamic pairs: each unordered pair is evaluated
       // ONCE and both accelerations accumulated — half the sqrt work of
       // the naive double loop. Static bodies then contribute a one-way
@@ -2070,18 +2093,35 @@ export class PhysicsEngine {
     }
     return out;
   }
+  /* 1.75: these five used to accept whatever they were handed —
+     Math.max(0.00001, NaN) is NaN, and the two that assigned directly
+     stored the raw value — so one hand-edited replay file could put NaN
+     into a body's mass and poison every contact it touched. They now
+     follow the same rule as setPosition/setVelocity: a non-finite input
+     is ignored, not clamped into something that looks valid. */
   setDensity(body, v) {
+    if (!Number.isFinite(v)) return;
     this.M.Body.setDensity(body, Math.max(0.00001, v));
     if (body.plugin.pe.desc.lockRotation && !body.isStatic) this.M.Body.setInertia(body, Infinity);
     body.plugin.pe.desc.density = body.density;
   }
   setMass(body, v) {
+    if (!Number.isFinite(v)) return;
     this.M.Body.setMass(body, Math.max(0.01, v));
     if (body.plugin.pe.desc.lockRotation && !body.isStatic) this.M.Body.setInertia(body, Infinity);
   }
-  setFriction(body, v) { body.friction = v; body.plugin.pe.desc.friction = v; }
-  setFrictionAir(body, v) { body.frictionAir = Math.min(1, Math.max(0, v)); body.plugin.pe.desc.frictionAir = body.frictionAir; }
-  setRestitution(body, v) { body.restitution = v; body.plugin.pe.desc.restitution = v; }
+  setFriction(body, v) {
+    if (!Number.isFinite(v)) return;
+    body.friction = Math.max(0, v); body.plugin.pe.desc.friction = body.friction;
+  }
+  setFrictionAir(body, v) {
+    if (!Number.isFinite(v)) return;
+    body.frictionAir = Math.min(1, Math.max(0, v)); body.plugin.pe.desc.frictionAir = body.frictionAir;
+  }
+  setRestitution(body, v) {
+    if (!Number.isFinite(v)) return;
+    body.restitution = Math.max(0, v); body.plugin.pe.desc.restitution = body.restitution;
+  }
   /** Set a body's magnetic pole strength (signed, clamped to [-100, 100]).
    *  Keeps the magnet registry in sync; non-finite input is ignored. */
   setMagnet(body, v) {
@@ -2160,9 +2200,20 @@ export class PhysicsEngine {
     Object.assign(desc, patch);
     const vel = { x: body.velocity.x, y: body.velocity.y };
     const id = desc.id;
+    // 1.75: removeBody drops every constraint and hinge attached to the
+    // body, so a resize silently dismantled the machine it was part of.
+    // Capture them here and re-attach them to the replacement below —
+    // same ids, same order, same endpoints (the local offsets stay
+    // valid: the body keeps its position, only its shape changes).
+    const springs = this.describeConstraints().filter((c) => c.bodyA === id || c.bodyB === id);
+    const hinges = this.describeHinges().filter((h) => h.bodyA === id || h.bodyB === id);
     this.removeBody(id);
     const nb = this.addBody(desc);
-    if (!nb.isStatic) this.M.Body.setVelocity(nb, vel);
+    if (nb && !nb.isStatic) this.M.Body.setVelocity(nb, vel);
+    if (nb) {
+      for (const c of springs) this.addConstraint(c);
+      for (const h of hinges) this.addHinge(h);
+    }
     return nb;
   }
 

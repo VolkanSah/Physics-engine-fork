@@ -384,6 +384,13 @@ export function validateScene(raw) {
       if (s.seed !== undefined && (Number(s.seed) < 0 || Number(s.seed) > 4294967295 || !Number.isInteger(Number(s.seed)))) errors.push('settings.seed 必须是 0..4294967295 的整数');
       if (s.speed !== undefined && (Number(s.speed) <= 0 || Number(s.speed) > 4)) errors.push('settings.speed 超出范围 (0, 4]');
       if (s.gravitation !== undefined && Number(s.gravitation) < 0) errors.push('settings.gravitation 不能为负');
+      // 1.75: the panel only lets you type ±MAX_GRAVITY, but a hand-edited
+      // file could carry gravityY: 1e9 and every body left the world in a
+      // few frames. sceneData clamps on the way in; validation rejects the
+      // file outright instead of silently rewriting it.
+      for (const k of ['gravityX', 'gravityY']) {
+        if (s[k] !== undefined && Math.abs(Number(s[k])) > MAX_GRAVITY) errors.push(`settings.${k} 超出范围 ±${MAX_GRAVITY}`);
+      }
     }
   }
   if (errors.length) return { ok: false, errors };

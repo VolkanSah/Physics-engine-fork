@@ -757,5 +757,29 @@ check('v1.24: language choice survives a factory reset', window.localStorage.get
   check('v1.74: the Objects row follows a resize', typeOf().includes('r55'), typeOf());
 }
 
+/* --- 1.75 (audit 7): the gravity panel and console cannot exceed ±3 ---- */
+{
+  const { MAX_GRAVITY } = await import('../js/scene.js');
+  const { CMD_MAX_GRAVITY } = await import('../js/console.js');
+  check('1.75: scene and console gravity bounds agree', MAX_GRAVITY === CMD_MAX_GRAVITY, `${MAX_GRAVITY} / ${CMD_MAX_GRAVITY}`);
+  click(doc.querySelector('[data-tool="select"]'));
+  click(doc.getElementById('btnConsole'));
+  await wait(60);
+  const input = doc.getElementById('consoleInput');
+  const run = (line) => {
+    input.value = line;
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  };
+  run('gravity 9 0');
+  await wait(350);
+  // Only the reply to this command matters — the log above it holds earlier
+  // output (including a "r=2500"), so match the last console line alone.
+  const lastLine = () => [...doc.querySelectorAll('#consoleLog .console-line')].pop().textContent;
+  check('1.75: `gravity 9 0` is clamped to the panel maximum, not accepted raw',
+    /3/.test(lastLine()) && !/9/.test(lastLine()), lastLine());
+  click(doc.getElementById('btnConsole'));
+  await wait(40);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
