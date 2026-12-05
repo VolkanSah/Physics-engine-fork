@@ -40,6 +40,12 @@ export const DEFAULT_SETTINGS = {
 };
 
 let _uid = 1;
+/** Gravity range the scene panel exposes (±3, js/ui.js numField). Kept
+ *  here so sceneData can clamp; console.js mirrors it as CMD_MAX_GRAVITY
+ *  and run-tests.mjs asserts the two agree. */
+export const MAX_GRAVITY = 3;
+
+const clampGravity = (v) => Math.min(MAX_GRAVITY, Math.max(-MAX_GRAVITY, num(v, 0)));
 export function nextId(prefix = 'body') {
   return `${prefix}-${Date.now().toString(36)}-${(_uid++).toString(36)}`;
 }
@@ -169,11 +175,20 @@ export function emitterData(partial = {}) {
 }
 
 export function sceneData(partial = {}) {
+  // 1.74: gravity is bounded to what the scene panel can show (±3). The
+  // engine takes any finite number, so imported JSON and the console
+  // command could set 1e9 — every body left the world in a few frames
+  // and the panel could not display the value it was showing. Clamping
+  // here (the one funnel every scene passes through) keeps the two in
+  // step; run-tests.mjs asserts console.js CMD_MAX_GRAVITY matches.
+  const settings = { ...DEFAULT_SETTINGS, ...(partial.settings || {}) };
+  settings.gravityX = clampGravity(settings.gravityX);
+  settings.gravityY = clampGravity(settings.gravityY);
   return {
     format: SCENE_FORMAT,
     version: SCENE_VERSION,
     name: typeof partial.name === 'string' && partial.name.trim() ? partial.name.trim().slice(0, MAX_SCENE_NAME_LEN) : 'Untitled Scene',
-    settings: { ...DEFAULT_SETTINGS, ...(partial.settings || {}) },
+    settings,
     bodies: Array.isArray(partial.bodies) ? partial.bodies.map(bodyData) : [],
     constraints: Array.isArray(partial.constraints) ? partial.constraints.map(constraintData).filter((c) => c.bodyB) : [],
     hinges: Array.isArray(partial.hinges) ? partial.hinges.map(hingeData).filter((h) => h.bodyB) : [],
@@ -204,6 +219,22 @@ export function jitteredScene(scene, rand, { dx = 6, dy = 3, da = 0.04 } = {}) {
   return s;
 }
 
+/** 1.74: every id-carrying array is loaded into an id -> object Map, so a
+ *  duplicate id silently overwrote the earlier entry: the first body/spring/
+ *  hinge/region/emitter vanished from the scene with no error at all. One
+ *  shared check keeps the wording identical across all six arrays.
+ *  A missing id is fine here — the *Data() helpers hand out a fresh one. */
+function collectDuplicateIds(list, label, errors) {
+  const seen = new Set();
+  list.forEach((item, i) => {
+    if (!item || typeof item !== 'object') return;
+    const id = typeof item.id === 'string' ? item.id : '';
+    if (!id) return;
+    if (seen.has(id)) errors.push(`${label}[${i}].id 重复: ${id}`);
+    else seen.add(id);
+  });
+}
+
 /** Validate imported / loaded JSON. Returns {ok, errors[], scene?}. Never throws. */
 export function validateScene(raw) {
   const errors = [];
@@ -221,6 +252,10 @@ export function validateScene(raw) {
     return { ok: false, errors };
   }
   if (raw.bodies.length > 2000) errors.push('物体数量超过上限 2000');
+  // 1.74: ids must be unique. A duplicate silently broke the engine's
+  // id -> body index: the later body took the index, so the earlier one
+  // kept simulating but could not be picked, deleted or serialized.
+  collectDuplicateIds(raw.bodies, 'bodies', errors);
   raw.bodies.forEach((b, i) => {
     if (!b || typeof b !== 'object') { errors.push(`bodies[${i}] 不是对象`); return; }
     if (!BODY_TYPES.includes(b.type)) errors.push(`bodies[${i}].type 无效: ${String(b.type)}`);
@@ -251,6 +286,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.constraints)) errors.push('constraints 必须是数组');
     else {
       if (raw.constraints.length > 500) errors.push('约束数量超过上限 500');
+      collectDuplicateIds(raw.constraints, 'constraints', errors);
       const ids = new Set(raw.bodies.map((b) => b && b.id));
       raw.constraints.forEach((c, i) => {
         if (!c || typeof c !== 'object') { errors.push(`constraints[${i}] 不是对象`); return; }
@@ -272,6 +308,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.hinges)) errors.push('hinges 必须是数组');
     else {
       if (raw.hinges.length > 500) errors.push('铰链数量超过上限 500');
+      collectDuplicateIds(raw.hinges, 'hinges', errors);
       const ids = new Set(raw.bodies.map((b) => b && b.id));
       raw.hinges.forEach((h, i) => {
         if (!h || typeof h !== 'object') { errors.push(`hinges[${i}] 不是对象`); return; }
@@ -293,6 +330,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.fluids)) errors.push('fluids 必须是数组');
     else {
       if (raw.fluids.length > 20) errors.push('流体区域数量超过上限 20');
+      collectDuplicateIds(raw.fluids, 'fluids', errors);
       raw.fluids.forEach((f, i) => {
         if (!f || typeof f !== 'object') { errors.push(`fluids[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'width', 'height', 'density', 'drag', 'vx', 'vy']) {
@@ -308,6 +346,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.winds)) errors.push('winds 必须是数组');
     else {
       if (raw.winds.length > 20) errors.push('风场区域数量超过上限 20');
+      collectDuplicateIds(raw.winds, 'winds', errors);
       raw.winds.forEach((w, i) => {
         if (!w || typeof w !== 'object') { errors.push(`winds[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'width', 'height', 'vx', 'vy', 'power', 'gust', 'gustPeriod']) {
@@ -323,6 +362,7 @@ export function validateScene(raw) {
     if (!Array.isArray(raw.emitters)) errors.push('emitters 必须是数组');
     else {
       if (raw.emitters.length > 8) errors.push('发射器数量超过上限 8');
+      collectDuplicateIds(raw.emitters, 'emitters', errors);
       raw.emitters.forEach((e, i) => {
         if (!e || typeof e !== 'object') { errors.push(`emitters[${i}] 不是对象`); return; }
         for (const k of ['x', 'y', 'angle', 'rate', 'size', 'speed', 'cap']) {
