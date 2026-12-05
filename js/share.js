@@ -35,9 +35,31 @@ async function gzipBytes(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function gunzipBytes(bytes) {
+/** Decompress, but never past `cap` bytes (1.74): the stream is read chunk by
+ *  chunk and cancelled the moment the total crosses the cap, so a gzip bomb
+ *  (65KB -> 64MB, a few thousand to one) never gets buffered. Reading the
+ *  whole stream first and checking afterwards — what this used to do — was
+ *  the bomb itself. Returns null when the cap is hit. */
+async function gunzipBytes(bytes, cap) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > cap) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
 }
 
 /** Scene object -> payload string ('g…' or 'r…'). */
@@ -60,8 +82,8 @@ export async function decodeScenePayload(payload) {
     const bytes = b64urlToBytes(payload.slice(1));
     if (tag === 'g') {
       if (typeof DecompressionStream === 'undefined') return null;
-      const raw = await gunzipBytes(bytes);
-      if (raw.length > MAX_SCENE_JSON_BYTES) return null;
+      const raw = await gunzipBytes(bytes, MAX_SCENE_JSON_BYTES);
+      if (!raw) return null;
       return JSON.parse(new TextDecoder().decode(raw));
     }
     if (tag === 'r') {

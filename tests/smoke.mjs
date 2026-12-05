@@ -735,5 +735,27 @@ check('v1.24: language choice survives a factory reset', window.localStorage.get
   await wait(40);
 }
 
+/* --- 1.74 (audit 13/14): the scene panel's G controls and Objects list --- */
+{
+  const { Panel, G_MAX } = await import('../js/ui.js');
+  const root = doc.createElement('div');
+  const p = new Panel(root, { onSceneProp() {} });
+  const settings = { gravityX: 0, gravityY: 1, speed: 1, gravitation: 0, seed: 1 };
+  const body = (over) => ({ id: 'b1', type: 'circle', label: '', isStatic: false, radius: 30, width: 60, height: 60, ...over });
+  p.showScene(settings, [body({})], [], [], []);
+  const gs = [...root.querySelectorAll('[data-key="gravitation"]')];
+  check('v1.74: G slider and number box share one range', gs.length === 2 && gs[0].min === gs[1].min && gs[0].max === gs[1].max,
+    gs.map((n) => `${n.min}-${n.max}`).join(' / '));
+  check('v1.74: G max matches the exported bound', Number(gs[0].max) === G_MAX);
+  p.refreshScene({ ...settings, gravitation: 42 }, 0);
+  check('v1.74: refreshScene moves both G controls', gs.every((n) => Number(n.value) === 42));
+  const typeOf = () => root.querySelector('.obj-row .o-type')?.textContent || '';
+  p.showScene(settings, [body({ label: '木球', isStatic: true })], [], [], []);
+  check('v1.74: the Objects row follows a rename + static toggle',
+    root.querySelector('.obj-row .o-name')?.textContent === '木球' && /静态|static/.test(typeOf()), typeOf());
+  p.showScene(settings, [body({ radius: 55 })], [], [], []);
+  check('v1.74: the Objects row follows a resize', typeOf().includes('r55'), typeOf());
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

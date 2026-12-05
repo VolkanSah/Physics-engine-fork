@@ -771,6 +771,76 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   const bigJson = JSON.stringify({ format: 'motionlab-scene', version: 2, name: 'x'.repeat(MAX_SCENE_JSON_BYTES), bodies: [] });
   const rawPayload = 'r' + Buffer.from(bigJson, 'utf8').toString('base64url');
   check('v1.39: oversized share payload decodes to null', (await decodeScenePayload(rawPayload)) === null);
+  // 1.74 (audit 6): a gzip bomb must be cut off at the cap, not decompressed
+  // whole and checked afterwards. 2MB of one repeated byte compresses to a
+  // few KB, which is the shape of the attack.
+  if (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
+    const bombText = 'a'.repeat(MAX_SCENE_JSON_BYTES + 1024);
+    const gz = new Uint8Array(await new Response(
+      new Blob([new TextEncoder().encode(bombText)]).stream().pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer());
+    const bombPayload = 'g' + Buffer.from(gz).toString('base64url');
+    check('v1.74: gzip payload over the cap decodes to null', (await decodeScenePayload(bombPayload)) === null);
+    const smallGz = new Uint8Array(await new Response(
+      new Blob([new TextEncoder().encode('{"format":"motionlab-scene","version":2,"bodies":[]}')]).stream().pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer());
+    const small = await decodeScenePayload('g' + Buffer.from(smallGz).toString('base64url'));
+    check('v1.74: gzip payload under the cap still decodes', !!small && small.version === 2);
+  }
+}
+
+/* --- 1.74 (audit 13): the scene panel's G slider and number box agree ---
+   The DOM half of 13/14 lives in smoke.mjs (jsdom); here only the shared
+   bound is checked, since this suite has no document. */
+{
+  const ui = await import('../js/ui.js');
+  check('v1.74: G_MAX exported and covers the old number box range', Number.isFinite(ui.G_MAX) && ui.G_MAX >= 500);
+  check('v1.74: the hinge motor slider bound matches the engine', ui.HINGE_MOTOR_MAX === 0.3);
+}
+
+/* --- 1.74 (audit 19): stale copy is gone --- */
+{
+  const { BACKENDS } = await import('../js/engine/physics-engine.js');
+  const native = BACKENDS.find((b) => b.id === 'native');
+  check('v1.74: the native backend is not described as experimental any more', !/Experimental since/.test(native.summary));
+  const { esc } = await import('../js/i18n.js');
+  check('v1.74: esc neutralises a script-y scene name',
+    esc('<img src=x onerror=alert(1)>') === '&lt;img src=x onerror=alert(1)&gt;');
+  check('v1.74: esc escapes quotes and ampersands', esc(`"'&`) === '&quot;&#39;&amp;');
+  check('v1.74: esc passes null/undefined as empty', esc(null) === '' && esc(undefined) === '');
+}
+
+/* --- 1.74 (audit 15 + 17): regions update in place, stale flow is dropped --- */
+{
+  const { PhysicsEngine } = await import('../js/engine/physics-engine.js');
+  const e = new PhysicsEngine();
+  const a = e.addFluid({ id: 'f-a', x: 0, y: 0, width: 100, height: 100, vx: 1 });
+  const b = e.addFluid({ id: 'f-b', x: 0, y: 0, width: 100, height: 100, vx: 2 });
+  e.updateFluid(a.id, { vx: 5 });
+  check('v1.74: updateFluid keeps the region in place (z-order)', e.fluids().map((f) => f.id).join(',') === 'f-a,f-b');
+  check('v1.74: updateFluid applies the patch', e.fluidById('f-a').vx === 5);
+  check('v1.74: updateFluid on a missing id returns null', e.updateFluid('nope', { vx: 1 }) === null);
+  check('v1.74: fluidById still finds the untouched region', e.fluidById(b.id).vx === 2);
+
+  const w1 = e.addWind({ id: 'w-a', vx: 3 }); e.addWind({ id: 'w-b', vx: 4 });
+  e.updateWind(w1.id, { vx: 9 });
+  check('v1.74: updateWind keeps the region in place', e.winds().map((w) => w.id).join(',') === 'w-a,w-b');
+  check('v1.74: updateWind applies the patch', e.windById('w-a').vx === 9);
+
+  const em1 = e.addEmitter({ id: 'e-a', rate: 4 }); e.addEmitter({ id: 'e-b', rate: 5 });
+  e.updateEmitter(em1.id, { rate: 11 });
+  check('v1.74: updateEmitter keeps the region in place', e.emitters().map((x) => x.id).join(',') === 'e-a,e-b');
+  check('v1.74: updateEmitter applies the patch', e.emitterById('e-a').rate === 11);
+
+  // audit 17: fluidFlow() answered for a deleted region
+  e.addFluid({ id: 'f-del', x: 0, y: 0, width: 100, height: 100, vx: 7 });
+  const before = e.fluidFlow('f-del');
+  e.removeFluid('f-del');
+  check('v1.74: fluidFlow of a deleted region no longer reports the old flow', !e.fluidFlow('f-del'));
+  check('v1.74: the removed region did have a flow before removal', !!before);
+  e.addFluid({ id: 'f-gone', x: 0, y: 0, width: 100, height: 100, vx: 7 });
+  e.clear();
+  check('v1.74: clear() drops the flow cache', !e.fluidFlow('f-gone'));
 }
 
 

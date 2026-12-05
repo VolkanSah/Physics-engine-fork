@@ -48,6 +48,15 @@ export function setLang(lang, { apply = true } = {}) {
 
 export function L(zh, en) { return current === 'en' ? en : zh; }
 
+/** Escape a user-supplied string before it goes into an innerHTML template.
+ *  Scene names are typed by the user and restored from localStorage, so they
+ *  are untrusted input (1.74, audit 20). */
+export function esc(s) {
+  return String(s == null ? '' : s)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
 const DICT = {
   /* ---------- top bar / chrome ---------- */
   'tb.projects': ['我的项目', 'My Projects'],
@@ -217,9 +226,9 @@ const DICT = {
   'hub.emptySaved': ['暂无已保存场景。在实验室里点顶部「保存」，或用上方「复制当前场景」，就会出现在这里。', 'No saved scenes yet. Use Save in the lab, or "Duplicate Scene" above, and they will appear here.'],
   'hub.inspector': ['场景详情', 'Details'],
   'hub.whatsnew': ['本版更新', "What's New"],
-  'hub.whatsnew.b1': ['控制台 spawn 不会再把球生在墙里飞出世界，也会遵守挑战的预算和阶段', 'Console spawn no longer drops balls inside the walls to fly out of the world, and it now respects challenge budgets and phases'],
-  'hub.whatsnew.b2': ['捏合缩放跟住手指了；撤销不再悄悄退出挑战，恢复出厂连挑战进度一起清', 'Pinch zoom now follows your fingers; undo no longer silently quits a challenge; factory reset also clears challenge progress'],
-  'hub.whatsnew.b3': ['全量测试 856 项通过；引擎 1.13.5；旧回放不受影响', 'All 856 checks pass; engine 1.13.5; old replays unaffected'],
+  'hub.whatsnew.b1': ['场景面板的 G 滑块和数字框终于同步了，改流体/风场不再把它顶到最上层；改名、切静态、改尺寸后物体列表立刻跟上', 'The scene panel\'s G slider and number box finally agree, editing a fluid or wind region no longer lifts it to the top, and the Objects list follows renames, static toggles and resizes'],
+  'hub.whatsnew.b2': ['分享链接解压到上限就中断（挡住压缩炸弹）；删掉流体后不再报告旧流速；铰链马达滑块放开到引擎真正的 ±0.3', 'Share links stop decompressing at the size cap (no more gzip bombs), a deleted fluid no longer reports its old flow, and the hinge motor slider opens up to the engine\'s real ±0.3'],
+  'hub.whatsnew.b3': ['全量测试 864 项通过；引擎 1.13.5；旧回放不受影响', 'All 864 checks pass; engine 1.13.5; old replays unaffected'],
   'hub.rel.now': ['刚刚', 'just now'],
   'hub.rel.min': ['{n} 分钟前', '{n} min ago'],
   'hub.rel.hour': ['{n} 小时前', '{n} hr ago'],

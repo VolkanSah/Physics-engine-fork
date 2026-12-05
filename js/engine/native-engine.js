@@ -585,7 +585,13 @@ export class NativeEngine {
 
   /* ------------------------- fluids & winds ---------------------------- */
   addFluid(partial = {}) {
-    const rec = {
+    const rec = this._fluidRecord(partial);
+    this._fluids.set(rec.id, rec);
+    this._changed();
+    return { ...rec };
+  }
+  _fluidRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `fluid-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       width: Math.max(1, num(partial.width, 400)), height: Math.max(1, num(partial.height, 240)),
@@ -593,7 +599,16 @@ export class NativeEngine {
       drag: clamp(num(partial.drag, 0.08), 0, 1),
       vx: clamp(num(partial.vx, 0), -16, 16), vy: clamp(num(partial.vy, 0), -16, 16),
     };
-    this._fluids.set(rec.id, rec);
+  }
+  /** In-place update, order preserving (1.74): Map.set on an existing key keeps
+   *  its position, and the insertion order is the region's z-order. Remove +
+   *  re-add moved an edited region to the top of both lists. */
+  updateFluid(id, patch) {
+    const cur = this._fluids.get(id);
+    if (!cur) return null;
+    const rec = this._fluidRecord({ ...cur, ...patch, id });
+    this._fluids.set(id, rec);
+    this._fluidFlow.delete(id);
     this._changed();
     return { ...rec };
   }
@@ -602,7 +617,7 @@ export class NativeEngine {
     if (ok) { this._fluidFlow.delete(id); this._changed(); }
     return ok;
   }
-  clearFluids() { this._fluids.clear(); }
+  clearFluids() { this._fluids.clear(); this._fluidFlow.clear(); }
   fluidById(id) { const f = this._fluids.get(id); return f ? { ...f } : null; }
   fluids() { return [...this._fluids.values()].map((f) => ({ ...f })); }
   forEachFluid(fn) { for (const f of this._fluids.values()) fn(f); }
@@ -615,7 +630,13 @@ export class NativeEngine {
   }
 
   addWind(partial = {}) {
-    const rec = {
+    const rec = this._windRecord(partial);
+    this._winds.set(rec.id, rec);
+    this._changed();
+    return { ...rec };
+  }
+  _windRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `wind-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       width: Math.max(1, num(partial.width, 400)), height: Math.max(1, num(partial.height, 240)),
@@ -624,7 +645,13 @@ export class NativeEngine {
       gust: clamp(num(partial.gust, 0), 0, 0.9),
       gustPeriod: clamp(num(partial.gustPeriod, 6), 2, 30),
     };
-    this._winds.set(rec.id, rec);
+  }
+  /** In-place update, order preserving (1.74) — see updateFluid. */
+  updateWind(id, patch) {
+    const cur = this._winds.get(id);
+    if (!cur) return null;
+    const rec = this._windRecord({ ...cur, ...patch, id });
+    this._winds.set(id, rec);
     this._changed();
     return { ...rec };
   }
@@ -644,7 +671,13 @@ export class NativeEngine {
      index; spawned bodies carry desc.emitter; at the cap the oldest
      spawned body is removed. See physics-engine.js for the full note. */
   addEmitter(partial = {}) {
-    const rec = {
+    const rec = this._emitterRecord(partial);
+    this._emitters.set(rec.id, rec);
+    this._changed();
+    return { ...rec };
+  }
+  _emitterRecord(partial = {}) {
+    return {
       id: typeof partial.id === 'string' && partial.id ? partial.id : `emitter-${this._seq++}`,
       x: num(partial.x, 0), y: num(partial.y, 0),
       angle: num(partial.angle, 0),
@@ -655,7 +688,13 @@ export class NativeEngine {
       cap: Math.min(200, Math.max(1, Math.round(num(partial.cap, 60)))),
       enabled: partial.enabled !== false,
     };
-    this._emitters.set(rec.id, rec);
+  }
+  /** In-place update, order preserving (1.74) — see updateFluid. */
+  updateEmitter(id, patch) {
+    const cur = this._emitters.get(id);
+    if (!cur) return null;
+    const rec = this._emitterRecord({ ...cur, ...patch, id });
+    this._emitters.set(id, rec);
     this._changed();
     return { ...rec };
   }

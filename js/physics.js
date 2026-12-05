@@ -121,13 +121,9 @@ export class PhysicsWorld {
   forEachFluid(fn) { this.core.forEachFluid(fn); }
   forEachWind(fn) { this.core.forEachWind(fn); }
   get fluidCount() { return this.core.fluidCount; }
-  /** Replace a fluid's fields (the engine has no in-place update). */
-  updateFluid(id, patch) {
-    const f = this.core.fluidById(id);
-    if (!f) return null;
-    this.core.removeFluid(id);
-    return this.core.addFluid({ ...f, ...patch, id });
-  }
+  /** Replace a fluid's fields in place (1.74): remove + re-add moved the
+   *  region to the top of the list, and the list order is the z-order. */
+  updateFluid(id, patch) { return this.core.updateFluid(id, patch); }
   get gravitation() { return this.core.gravitation; }
 
   /* ---------- winds (target-velocity fields) + magnetism ---------- */
@@ -139,13 +135,8 @@ export class PhysicsWorld {
   /** Replace a wind's fields (the engine has no in-place update). */
   /** Effective fluid flow (base current + wind-driven, engine 1.9.0). */
   fluidFlow(id) { return this.core.fluidFlow(id); }
-  /** Replace a wind's fields (the engine has no in-place update). */
-  updateWind(id, patch) {
-    const w = this.core.windById(id);
-    if (!w) return null;
-    this.core.removeWind(id);
-    return this.core.addWind({ ...w, ...patch, id });
-  }
+  /** Replace a wind's fields in place (1.74) — see updateFluid. */
+  updateWind(id, patch) { return this.core.updateWind(id, patch); }
   setMagnet(body, v) { this.core.setMagnet(body, v); }
   magnetOf(body) { return this.core.magnetOf(body); }
 
@@ -156,13 +147,8 @@ export class PhysicsWorld {
   emitters() { return this.core.emitters(); }
   forEachEmitter(fn) { this.core.forEachEmitter(fn); }
   get emitterCount() { return this.core.emitterCount; }
-  /** Replace an emitter's fields (the engine has no in-place update). */
-  updateEmitter(id, patch) {
-    const e = this.core.emitterById(id);
-    if (!e) return null;
-    this.core.removeEmitter(id);
-    return this.core.addEmitter({ ...e, ...patch, id });
-  }
+  /** Replace an emitter's fields in place (1.74) — see updateFluid. */
+  updateEmitter(id, patch) { return this.core.updateEmitter(id, patch); }
 
   bodyById(dataId) { return this.core.bodyById(dataId); }
   /** Engine-level naming (1.4.0): find / rename scene bodies by label-name. */
