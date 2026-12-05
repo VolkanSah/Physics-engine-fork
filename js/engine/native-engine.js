@@ -62,6 +62,12 @@ const SPRING_K = 0.22;
 /** Damping scale: c = damping * SPRING_DAMP_F * sqrt(k * m_reduced), so
  *  damping = 1 is ~critical for any spring stiffness / body mass. */
 const SPRING_DAMP_F = 1;
+/** Smallest softening (px²) pairwise gravitation may use (1.75). With
+ *  ε = 0 two coincident bodies divide by zero; the resulting Infinity
+ *  reached the broadphase, where Math.floor(Infinity / CELL) turned the
+ *  cell loop into an endless push (RangeError: Invalid array length).
+ *  Twin of GRAV_MIN_SOFTENING in physics-engine.js. */
+const GRAV_MIN_SOFTENING = 1;
 // Shared scratch vectors for the contact solver (1.12.5): _solveContact
 // runs 10 iterations x every contact x every substep; allocating two
 // objects per call was a steady GC drip at high body counts. Safe: the
@@ -742,7 +748,10 @@ export class NativeEngine {
   setGravitation(G, opts = {}) {
     const g = num(G, 0);
     if (!(g > 0)) { this._gravitation = null; return; }
-    this._gravitation = { G: g, softening: Math.max(0, num(opts.softening, 100)) };
+    // 1.75: same softening floor as the Matter facade — ε = 0 leaves the
+    // 1/d² singular, and a pair of coincident bodies then reads an
+    // infinite acceleration (which used to reach the broadphase and throw).
+    this._gravitation = { G: g, softening: Math.max(GRAV_MIN_SOFTENING, num(opts.softening, 100)) };
   }
   get gravitation() { return this._gravitation ? { ...this._gravitation } : null; }
   setMagnetism(K, opts = {}) {
@@ -890,9 +899,17 @@ export class NativeEngine {
     const d = { ...b.plugin.pe.desc, ...patch, id: b.plugin.pe.desc.id, x: b.position.x, y: b.position.y, angle: b.angle, vx: b.velocity.x, vy: b.velocity.y };
     const id = b.plugin.pe.desc.id;
     const omega = b.angularVelocity;
+    // 1.75: twin of the Matter facade's resize — removeBody drops the
+    // body's springs and hinges, so capture them first and re-attach.
+    const springs = [...this._cons.values()].filter((c) => c.bodyA === id || c.bodyB === id);
+    const hinges = [...this._hinges.values()].filter((h) => h.bodyA === id || h.bodyB === id);
     this.removeBody(id);
     const nb = this.addBody(d);
-    if (nb) { nb.angularVelocity = omega; }
+    if (nb) {
+      nb.angularVelocity = omega;
+      for (const c of springs) this.addConstraint({ ...c });
+      for (const h of hinges) this.addHinge({ ...h });
+    }
     return nb;
   }
   findNonFiniteBodies() {
@@ -1235,6 +1252,10 @@ export class NativeEngine {
     const cells = new Map();
     for (const b of this._byId.values()) {
       const bd = b.bounds;
+      // 1.75: same non-finite guard as _collide — an Infinity bound turns
+      // the cell loop into an endless push.
+      if (!Number.isFinite(bd.min.x) || !Number.isFinite(bd.max.x)
+        || !Number.isFinite(bd.min.y) || !Number.isFinite(bd.max.y)) continue;
       const x0 = Math.floor((bd.min.x - 3) / CELL), x1 = Math.floor((bd.max.x + 3) / CELL);
       const y0 = Math.floor((bd.min.y - 3) / CELL), y1 = Math.floor((bd.max.y + 3) / CELL);
       for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
@@ -1245,6 +1266,8 @@ export class NativeEngine {
       }
     }
     const near = (bd, fn) => {
+      if (!Number.isFinite(bd.min.x) || !Number.isFinite(bd.max.x)
+        || !Number.isFinite(bd.min.y) || !Number.isFinite(bd.max.y)) return false;
       const stamp = (this._probeSeq = (this._probeSeq || 0) + 1);
       const x0 = Math.floor((bd.min.x - 3) / CELL), x1 = Math.floor((bd.max.x + 3) / CELL);
       const y0 = Math.floor((bd.min.y - 3) / CELL), y1 = Math.floor((bd.max.y + 3) / CELL);
@@ -1288,6 +1311,11 @@ export class NativeEngine {
     const grav = this._gravitation;
     const mag = this._magnetism;
     const doMag = mag.K > 0 && this._magnets.size > 0;
+    // 1.75: softening has a floor (see GRAV_MIN_SOFTENING), so the 1/d²
+    // below can no longer blow up on coincident bodies. The finite check
+    // is the second line of defence for a body that arrived here with a
+    // non-finite position from somewhere else.
+    const gSoft = grav ? Math.max(GRAV_MIN_SOFTENING, grav.softening) : 0;
     const magKick = doMag ? new Map() : null;
     for (let i = 0; i < n; i++) {
       const a = arr[i];
@@ -1297,8 +1325,8 @@ export class NativeEngine {
         const dy = b.position.y - a.position.y;
         const d2 = dx * dx + dy * dy;
         if (grav && !(a.isStatic && b.isStatic)) {
-          const denom = Math.pow(d2 + grav.softening, 1.5);
-          if (denom > 0) {
+          const denom = Math.pow(d2 + gSoft, 1.5);
+          if (denom > 0 && Number.isFinite(denom)) {
             const ma = a.isStatic ? a.area * Math.max(0, a.plugin.pe.desc.density) : a.mass;
             const mb = b.isStatic ? b.area * Math.max(0, b.plugin.pe.desc.density) : b.mass;
             const s = grav.G / denom;
@@ -2090,6 +2118,14 @@ export class NativeEngine {
     const grid = new Map();
     for (let i = 0; i < arr.length; i++) {
       const b = arr[i], bd = b.bounds;
+      // 1.75: a non-finite bound must never reach the cell loop.
+      // Math.floor(Infinity / CELL) is Infinity, so `cx <= x1` never
+      // stops and the same cell is pushed until the array overflows
+      // (RangeError: Invalid array length) — one throw per frame, i.e.
+      // a frozen tab. Such a body is skipped for this pass; the
+      // non-finite guard in the solver pulls it back on the next step.
+      if (!Number.isFinite(bd.min.x) || !Number.isFinite(bd.max.x)
+        || !Number.isFinite(bd.min.y) || !Number.isFinite(bd.max.y)) continue;
       const x0 = Math.floor(bd.min.x / CELL), x1 = Math.floor(bd.max.x / CELL);
       const y0 = Math.floor(bd.min.y / CELL), y1 = Math.floor(bd.max.y / CELL);
       for (let cx = x0; cx <= x1; cx++) {

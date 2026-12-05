@@ -913,5 +913,49 @@ function poolWorld() {
   check('v1.13.3: setConstraintProp rejects unknown id/key', e.setConstraintProp('nope', 'stiffness', 0.5) === false && e.setConstraintProp(cid, 'bogus', 1) === false);
 }
 
+/* --- 1.75 (audit B2): the softening floor, and the broadphase guard ---- */
+{
+  const e = new NativeEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const a = e.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  e.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  e.setGravitation(50, { softening: 0 });
+  check('1.75: native gravitation softening floors at 1px²', e.gravitation.softening === 1, JSON.stringify(e.gravitation));
+  let threw = null;
+  try { for (let i = 0; i < 10; i++) e.stepOnce(); } catch (err) { threw = err; }
+  check('1.75: coincident bodies no longer throw from the broadphase', threw === null, threw && threw.message);
+  check('1.75: coincident bodies stay finite and inside the world',
+    Number.isFinite(a.position.x) && Number.isFinite(a.position.y)
+    && Math.abs(a.position.x - 400) < 200 && Math.abs(a.position.y - 300) < 200,
+    `${a.position.x},${a.position.y}`);
+}
+
+/* --- 1.75 (audit B2): an Infinity position must not hang the cell loop -- */
+{
+  const e = new NativeEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const a = e.addBody({ kind: 'circle', x: 400, y: 300, radius: 20 });
+  e.addBody({ kind: 'circle', x: 420, y: 300, radius: 20 });
+  // force the bad state the old gravitation singularity produced
+  a.position.x = Infinity;
+  a.bounds.min.x = Infinity; a.bounds.max.x = Infinity;
+  let threw = null;
+  try { e.stepOnce(); } catch (err) { threw = err; }
+  check('1.75: a non-finite bound skips the broadphase instead of overflowing', threw === null, threw && threw.message);
+}
+
+/* --- 1.75 (audit B4): native resize keeps springs and hinges ----------- */
+{
+  const e = new NativeEngine({ gravity: { x: 0, y: 0 }, enableSleeping: false });
+  const b = e.addBody({ kind: 'circle', x: 300, y: 300, radius: 20 });
+  const bid = b.plugin.pe.id;
+  e.addConstraint({ bodyA: null, bodyB: bid, pointA: { x: 300, y: 200 }, stiffness: 0.2, damping: 0.1, length: 100 });
+  e.addHinge({ bodyB: bid, pointA: { x: 300, y: 300 }, pointB: { x: 0, y: 0 } });
+  const nb = e.resize(b, { radius: 30 });
+  check('1.75: native resize keeps the spring and the hinge',
+    e.constraintCount === 1 && e.hingeCount === 1 && nb.circleRadius === 30,
+    `${e.constraintCount}/${e.hingeCount}`);
+  check('1.75: the kept native spring still points at the resized body',
+    e.describeConstraints()[0].bodyB === nb.plugin.pe.id && e.describeConstraints()[0].length === 100);
+}
+
 console.log(`\nNativeEngine tests: ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
