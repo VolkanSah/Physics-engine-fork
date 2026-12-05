@@ -834,6 +834,28 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   okIds.bodies.push({ ...okIds.bodies[1], id: 'fresh-id', x: 100, y: 100 });
   check('v1.74: unique ids still pass', validateScene(JSON.parse(JSON.stringify(okIds))).ok);
 
+  // factory reset (audit W8/B11): every MotionLab key goes, the language
+  // choice stays (it is a device preference, see app.js onClearAll).
+  {
+    const mem = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    };
+    const keys = ['motionlab.scenes.v1', 'motionlab.autosave.v1', 'motionlab.scenes3d.v1',
+      'motionlab.autosave3d.v1', 'motionlab.ui.v1', 'motionlab.visited.v1',
+      'motionlab.challenges.v1', 'motionlab.consoleh.v1'];
+    for (const k of keys) mem.set(k, 'x');
+    mem.set('motionlab.lang', 'zh');
+    const store = await import('../js/storage.js');
+    store.resetAllData();
+    const left = keys.filter((k) => mem.has(k));
+    check('v1.74: factory reset clears every MotionLab key', left.length === 0, left.join(','));
+    check('v1.74: factory reset keeps the language choice', mem.get('motionlab.lang') === 'zh');
+    delete globalThis.localStorage;
+  }
+
   // substeps (audit B12): the two backends differ ON PURPOSE — Matter
   // allows 1, Native floors at 2 because a single sub-update loses the
   // anti-tunnelling split (docs/DEVELOPER*.md say so). Pinned here so a

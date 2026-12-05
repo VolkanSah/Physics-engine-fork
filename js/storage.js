@@ -119,14 +119,14 @@ export function saveVisited() {
   try { localStorage.setItem(KEY_VISITED, '1'); } catch { /* private mode: landing reappears, harmless */ }
 }
 /** Factory reset: remove EVERY MotionLab key (2D + 3D libraries, both
- *  autosaves, UI prefs, visited flag) so the next boot is a true first run.
- *  1.74: the console drawer's dragged height (js/console.js HEIGHT_KEY)
- *  was missed, so a "reset" kept the old drawer size. Challenge progress
- *  (motionlab.challenges.v1) is deliberately NOT cleared — whether a
- *  factory reset should wipe stars is Ryan's call, not ours. */
+ *  autosaves, UI prefs, visited flag, console drawer height, challenge
+ *  progress) so the next boot is a true first run. 1.74: the drawer
+ *  height was missed, and Ryan then ruled that a factory reset also
+ *  clears the challenge stars — a reset that left stars behind was not
+ *  a reset. */
 const CONSOLE_HEIGHT_KEY = 'motionlab.consoleh.v1';
 export function resetAllData() {
-  for (const key of [KEY_SCENES, KEY_AUTO, KEY_SCENES_3D, KEY_AUTO_3D, KEY_UI, KEY_VISITED, CONSOLE_HEIGHT_KEY]) {
+  for (const key of [KEY_SCENES, KEY_AUTO, KEY_SCENES_3D, KEY_AUTO_3D, KEY_UI, KEY_VISITED, KEY_CHAL, CONSOLE_HEIGHT_KEY]) {
     try { localStorage.removeItem(key); } catch {}
   }
 }
