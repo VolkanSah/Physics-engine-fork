@@ -228,7 +228,7 @@ const DICT = {
   'hub.whatsnew': ['本版更新', "What's New"],
   'hub.whatsnew.b1': ['场景面板的 G 滑块和数字框终于同步了，改流体/风场不再把它顶到最上层；改名、切静态、改尺寸后物体列表立刻跟上', 'The scene panel\'s G slider and number box finally agree, editing a fluid or wind region no longer lifts it to the top, and the Objects list follows renames, static toggles and resizes'],
   'hub.whatsnew.b2': ['分享链接解压到上限就中断（挡住压缩炸弹）；删掉流体后不再报告旧流速；铰链马达滑块放开到引擎真正的 ±0.3', 'Share links stop decompressing at the size cap (no more gzip bombs), a deleted fluid no longer reports its old flow, and the hinge motor slider opens up to the engine\'s real ±0.3'],
-  'hub.whatsnew.b3': ['全量测试 864 项通过；引擎 1.13.5；旧回放不受影响', 'All 864 checks pass; engine 1.13.5; old replays unaffected'],
+  'hub.whatsnew.b3': ['全量测试 880 项通过；引擎 1.13.6；旧回放不受影响', 'All 880 checks pass; engine 1.13.6; old replays unaffected'],
   'hub.rel.now': ['刚刚', 'just now'],
   'hub.rel.min': ['{n} 分钟前', '{n} min ago'],
   'hub.rel.hour': ['{n} 小时前', '{n} hr ago'],
