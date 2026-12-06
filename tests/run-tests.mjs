@@ -889,17 +889,51 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   check('v1.74: gravity still rejects a non-numeric vector', parseConsoleCommand('gravity a 1').error === 'console.errNumber'
     && parseConsoleCommand('gravity 1').error === 'console.errGravityArg');
 
-  // 1.75: an out-of-range gravity is now a validation ERROR rather than a
-  // silent clamp. The sceneData() clamp still stands behind it, so a path
-  // that skips validation (console, panel) cannot carry 1e9 through either.
+  // 1.77 (Ryan's call): an out-of-range gravity is no longer a hard error.
+  // validateScene() reports a warning, hands back the clamped scene, and the
+  // import UI asks before loading. 1.75 rejected the file outright.
   const big = defaultScene(); big.settings.gravityY = 1e9;
   const bv = validateScene(JSON.parse(JSON.stringify(big)));
-  check('v1.75: out-of-range imported gravity is rejected',
-    !bv.ok && bv.errors.some((e) => e.includes('gravityY')), JSON.stringify(bv.errors));
-  check('v1.75: sceneData still clamps gravity on the way in',
+  check('v1.77: out-of-range imported gravity loads instead of failing', bv.ok, JSON.stringify(bv.errors));
+  check('v1.77: the loaded scene carries the clamped gravity', bv.scene.settings.gravityY === 3, String(bv.scene.settings.gravityY));
+  const bw = bv.warnings[0] || {};
+  check('v1.77: one clamp warning, naming the axis and both values',
+    bv.warnings.length === 1 && bw.code === 'gravity-clamped' && bw.key === 'gravityY' && bw.from === 1e9 && bw.to === 3,
+    JSON.stringify(bv.warnings));
+  const both = defaultScene(); both.settings.gravityX = -9; both.settings.gravityY = 9;
+  const bv2 = validateScene(JSON.parse(JSON.stringify(both)));
+  check('v1.77: both axes out of range give two warnings, clamped per sign',
+    bv2.ok && bv2.warnings.length === 2 && bv2.scene.settings.gravityX === -3 && bv2.scene.settings.gravityY === 3,
+    JSON.stringify(bv2.warnings));
+  check('v1.77: an in-range scene carries no warnings', validateScene(JSON.parse(JSON.stringify(defaultScene()))).warnings.length === 0);
+  check('v1.77: sceneData still clamps gravity on the way in',
     sceneData({ settings: { gravityY: 1e9 } }).settings.gravityY === 3);
   const edge = defaultScene(); edge.settings.gravityY = 3; edge.settings.gravityX = -3;
-  check('v1.75: gravity at exactly ±3 still validates', validateScene(JSON.parse(JSON.stringify(edge))).ok);
+  const ev = validateScene(JSON.parse(JSON.stringify(edge)));
+  check('v1.77: gravity at exactly ±3 validates without a warning', ev.ok && ev.warnings.length === 0);
+
+  // 1.77: loadScenes() used to DROP a stored scene outright because
+  // validateScene() failed on its gravity — a hand-edited library entry or an
+  // autosave from a build that allowed 1e9 just vanished from the hub. The
+  // clamp keeps the scene, and the stored gravity comes back bounded.
+  {
+    const mem = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    };
+    const store = await import('../js/storage.js');
+    const old = JSON.parse(JSON.stringify(defaultScene()));
+    old.name = 'Old Big G';
+    old.settings.gravityY = 9;
+    mem.set('motionlab.scenes.v1', JSON.stringify({ 'Old Big G': old }));
+    const loaded = store.loadScenes();
+    check('v1.77: the library keeps a scene whose stored gravity was out of range, clamped',
+      !!loaded['Old Big G'] && loaded['Old Big G'].settings.gravityY === 3,
+      JSON.stringify(loaded['Old Big G'] ? loaded['Old Big G'].settings.gravityY : 'missing'));
+    delete globalThis.localStorage;
+  }
 
   const dup = defaultScene();
   dup.bodies.push({ ...dup.bodies[1], x: 100, y: 100 });

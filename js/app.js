@@ -1530,6 +1530,24 @@ function shareCurrentScene() {
   sceneName = $('projectName').value.trim() || sceneName;
   shareSceneObject(currentScene());
 }
+
+/* 1.77: validateScene() clamps an out-of-range gravity instead of failing the
+   import, and hands back a warning per clamped axis. Before loading we say
+   what will change and let the user back out — a scene that silently runs
+   under different gravity is worse than one that refuses to open.
+   Returns false when the user cancels, so the caller aborts the import. */
+function confirmSceneWarnings(warnings) {
+  const clamped = (warnings || []).filter((w) => w && w.code === 'gravity-clamped');
+  if (!clamped.length) return true;
+  const fmtNum = (v) => String(Math.round(v * 1000) / 1000);
+  const detail = clamped.map((w) => `${w.key} ${fmtNum(w.from)} → ${fmtNum(w.to)}`).join(getLang() === 'en' ? ', ' : '，');
+  if (!window.confirm(t('msg.gravityClampedConfirm', { detail }))) {
+    toast(t('msg.importCancelled'), 3200);
+    return false;
+  }
+  return true;
+}
+
 /** Boot helper: when the URL carries a #s= payload, load that scene and
  *  report true; false means "no (usable) link — carry on with normal boot". */
 async function openSharedSceneFromHash() {
@@ -1540,6 +1558,7 @@ async function openSharedSceneFromHash() {
   const raw = await decodeScenePayload(payload);
   const v = raw ? validateScene(raw) : { ok: false };
   if (!v.ok) { toast(t('msg.shareInvalid'), 3800); return false; }
+  if (!confirmSceneWarnings(v.warnings)) return false;
   setRunning(false);
   loadScene(v.scene); resetHistory();
   toast(t('msg.shareOpened', { name: v.scene.name }), 3200);
@@ -2339,6 +2358,9 @@ function initChrome() {
       if (sceneJsonTooLarge(text)) { toast(t('msg.importTooLarge'), 4200); return; }
       const v = validateScene(raw);
       if (!v.ok) { toast(t('msg.importFailed', { err: v.errors.slice(0, 2).join(getLang() === 'en' ? '; ' : '；') }), 4200); return; }
+      // 1.77: an out-of-range gravity is clamped, not rejected — but only
+      // after the user agrees, since the run will differ from the file.
+      if (!confirmSceneWarnings(v.warnings)) return;
       setRunning(false);
       loadScene(v.scene); resetHistory();
       closeSceneNav(); // imports started from the home hub land in the lab
