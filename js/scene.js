@@ -235,11 +235,19 @@ function collectDuplicateIds(list, label, errors) {
   });
 }
 
-/** Validate imported / loaded JSON. Returns {ok, errors[], scene?}. Never throws. */
+/** Validate imported / loaded JSON. Returns {ok, errors[], warnings[], scene?}.
+ *  Never throws.
+ *
+ *  errors   — the file cannot be loaded.
+ *  warnings — the file loads, but something was rewritten on the way in. Each
+ *             entry is { code, key, from, to, message }; the import UI shows
+ *             them and asks before proceeding. Only gravity clamping uses this
+ *             today (1.77). */
 export function validateScene(raw) {
   const errors = [];
+  const warnings = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, errors: ['根节点必须是对象'] };
+    return { ok: false, errors: ['根节点必须是对象'], warnings };
   }
   if (raw.format !== SCENE_FORMAT) errors.push(`format 必须为 "${SCENE_FORMAT}"`);
   if (raw.version !== 1 && raw.version !== SCENE_VERSION) errors.push(`version 必须为 1 或 ${SCENE_VERSION}`);
@@ -249,7 +257,7 @@ export function validateScene(raw) {
   }
   if (!Array.isArray(raw.bodies)) {
     errors.push('bodies 必须是数组');
-    return { ok: false, errors };
+    return { ok: false, errors, warnings };
   }
   if (raw.bodies.length > 2000) errors.push('物体数量超过上限 2000');
   // 1.74: ids must be unique. A duplicate silently broke the engine's
@@ -384,17 +392,27 @@ export function validateScene(raw) {
       if (s.seed !== undefined && (Number(s.seed) < 0 || Number(s.seed) > 4294967295 || !Number.isInteger(Number(s.seed)))) errors.push('settings.seed 必须是 0..4294967295 的整数');
       if (s.speed !== undefined && (Number(s.speed) <= 0 || Number(s.speed) > 4)) errors.push('settings.speed 超出范围 (0, 4]');
       if (s.gravitation !== undefined && Number(s.gravitation) < 0) errors.push('settings.gravitation 不能为负');
-      // 1.75: the panel only lets you type ±MAX_GRAVITY, but a hand-edited
-      // file could carry gravityY: 1e9 and every body left the world in a
-      // few frames. sceneData clamps on the way in; validation rejects the
-      // file outright instead of silently rewriting it.
+      // 1.75 rejected an out-of-range gravity outright. 1.77 (Ryan's call):
+      // the panel only lets you type ±MAX_GRAVITY, but a hand-edited file or
+      // an old export can carry gravityY: 1e9 — every body left the world in
+      // a few frames. Failing the import hid that behind a generic error and
+      // made a salvageable scene unopenable, so we now clamp (sceneData does
+      // it anyway) and report it as a warning; the import flow asks the user
+      // before loading, and says the run will differ from the original.
       for (const k of ['gravityX', 'gravityY']) {
-        if (s[k] !== undefined && Math.abs(Number(s[k])) > MAX_GRAVITY) errors.push(`settings.${k} 超出范围 ±${MAX_GRAVITY}`);
+        if (s[k] === undefined || !Number.isFinite(Number(s[k]))) continue;
+        const from = Number(s[k]);
+        if (Math.abs(from) <= MAX_GRAVITY) continue;
+        const to = clampGravity(from);
+        warnings.push({
+          code: 'gravity-clamped', key: k, from, to,
+          message: `settings.${k} 超出范围 ±${MAX_GRAVITY}，将钳制为 ${to}`,
+        });
       }
     }
   }
-  if (errors.length) return { ok: false, errors };
-  return { ok: true, errors: [], scene: sceneData(raw) };
+  if (errors.length) return { ok: false, errors, warnings };
+  return { ok: true, errors: [], warnings, scene: sceneData(raw) };
 }
 
 /** The starter scene: ground + two walls, a few bodies that demonstrate gravity/collision. */

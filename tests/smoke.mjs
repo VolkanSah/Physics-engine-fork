@@ -781,5 +781,52 @@ check('v1.24: language choice survives a factory reset', window.localStorage.get
   await wait(40);
 }
 
+/* --- 1.77 (Ryan's call): an imported scene with out-of-range gravity asks
+       first, clamps on confirm, and leaves the current scene alone on cancel.
+       1.75 rejected the file with a generic "import failed" toast. --------- */
+{
+  const input = doc.getElementById('fileImport');
+  const projectName = doc.getElementById('projectName');
+  const toastEl = doc.getElementById('toast');
+  const bigG = JSON.stringify({
+    format: 'motionlab-scene', version: 2, name: 'BigG',
+    settings: { gravityX: 0, gravityY: 9, speed: 1, gravitation: 0, seed: 1 },
+    bodies: [{ id: 'big-g-ball', type: 'circle', x: 100, y: 100, radius: 20 }],
+  });
+  const importText = (text) => {
+    // jsdom's File has no .text() (the handler only uses size + text()), so
+    // drive the real change handler with the two fields it actually reads.
+    const file = { size: text.length, text: async () => text };
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const realConfirm = window.confirm;
+  const asks = [];
+  window.confirm = (m) => { asks.push(String(m)); return false; };
+  const nameBefore = projectName.value;
+  const countBefore = stCount();
+  importText(bigG);
+  await wait(250);
+  check('1.77: importing an out-of-range gravity asks before loading',
+    asks.length === 1 && /gravityY/.test(asks[0]) && /9/.test(asks[0]) && /3/.test(asks[0]), asks.join(' | '));
+  check('1.77: cancelling leaves the current scene untouched',
+    projectName.value === nameBefore && stCount() === countBefore, `${projectName.value} / ${stCount()}`);
+  check('1.77: cancelling says the scene was left alone', /取消/.test(toastEl.textContent), toastEl.textContent);
+
+  window.confirm = () => true;
+  importText(bigG);
+  await wait(300);
+  const gy = doc.querySelector('[data-key="gravityY"]');
+  check('1.77: confirming loads the scene with gravity clamped to the panel max',
+    projectName.value === 'BigG' && !!gy && Number(gy.value) === 3, `${projectName.value} / gy=${gy && gy.value}`);
+  await wait(700); // autosave debounce (700 ms) — the clamped value must land in the scene data too
+  let saved = null;
+  try { saved = JSON.parse(window.localStorage.getItem('motionlab.autosave.v1') || 'null'); } catch { saved = null; }
+  check('1.77: the clamped gravity is what gets saved with the scene',
+    !!saved && saved.settings.gravityY === 3 && saved.settings.gravityX === 0,
+    saved ? `gy=${saved.settings.gravityY}` : 'no autosave');
+  window.confirm = realConfirm;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
