@@ -841,6 +841,26 @@ check('cradle balls stay suspended (none on ground)', wcr.allBodies().filter((b)
   e.addFluid({ id: 'f-gone', x: 0, y: 0, width: 100, height: 100, vx: 7 });
   e.clear();
   check('v1.74: clear() drops the flow cache', !e.fluidFlow('f-gone'));
+
+  // audit 17 (residual, 1.78): a wind change must drop the flow cache too
+  e.addFluid({ id: 'f-wind', x: 640, y: 455, width: 760, height: 210, vx: 0 });
+  e.addWind({ id: 'w-wind', x: 640, y: 355, width: 760, height: 70, vx: 6, vy: 0, power: 1 });
+  e.stepOnce();
+  const windyFlow = e.fluidFlow('f-wind').x;
+  check('v1.78: a step with wind populates the flow cache', windyFlow > 1, `flow=${windyFlow.toFixed(2)}`);
+  e.updateWind('w-wind', { vx: 0 });
+  check('v1.78: updateWind drops the stale flow cache', e.fluidFlow('f-wind').x === 0);
+  e.stepOnce();
+  check('v1.78: the cache repopulates after the next step', e.fluidFlow('f-wind').x === 0);
+  e.updateWind('w-wind', { vx: 6 });
+  e.stepOnce();
+  check('v1.78: a restored wind drives the flow again', e.fluidFlow('f-wind').x > 1);
+  e.removeWind('w-wind');
+  check('v1.78: removeWind drops the stale flow cache', e.fluidFlow('f-wind').x === 0);
+  e.addWind({ id: 'w-wind', x: 640, y: 355, width: 760, height: 70, vx: 6, vy: 0, power: 1 });
+  e.stepOnce();
+  e.clearWinds();
+  check('v1.78: clearWinds drops the stale flow cache', e.fluidFlow('f-wind').x === 0);
 }
 
 

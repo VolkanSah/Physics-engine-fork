@@ -638,6 +638,7 @@ export class NativeEngine {
   addWind(partial = {}) {
     const rec = this._windRecord(partial);
     this._winds.set(rec.id, rec);
+    this._fluidFlow.clear(); // 1.78 (audit 17): a wind change makes every cached effective flow stale
     this._changed();
     return { ...rec };
   }
@@ -658,16 +659,20 @@ export class NativeEngine {
     if (!cur) return null;
     const rec = this._windRecord({ ...cur, ...patch, id });
     this._winds.set(id, rec);
+    this._fluidFlow.clear(); // 1.78 (audit 17): see addWind
     this._changed();
     return { ...rec };
   }
   removeWind(id) {
     const ok = this._winds.delete(id);
-    if (ok) this._changed();
+    if (ok) { this._fluidFlow.clear(); this._changed(); } // 1.78 (audit 17): see addWind
     return ok;
   }
   windById(id) { const w = this._winds.get(id); return w ? { ...w } : null; }
-  clearWinds() { this._winds.clear(); }
+  clearWinds() {
+    this._winds.clear();
+    this._fluidFlow.clear(); // 1.78 (audit 17): see addWind
+  }
   winds() { return [...this._winds.values()].map((w) => ({ ...w })); }
   forEachWind(fn) { for (const w of this._winds.values()) fn(w); }
   get windCount() { return this._winds.size; }

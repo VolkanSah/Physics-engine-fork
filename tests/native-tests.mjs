@@ -491,6 +491,28 @@ function poolWorld() {
   e.endDrag();
   check('drag state clears on endDrag', e.dragging === false && e.dragBody === null);
 }
+/* --- v1.78 (audit 17 residual): wind changes invalidate the flow cache (Native) --- */
+{
+  const e = new NativeEngine({ enableSleeping: true });
+  e.addFluid({ id: 'sea', x: 640, y: 455, width: 760, height: 210, vx: 0 });
+  e.addWind({ id: 'breeze', x: 640, y: 355, width: 760, height: 70, vx: 6, vy: 0, power: 1 });
+  step(e, 1);
+  const windyFlow = e.fluidFlow('sea').x;
+  check('v1.78: a step with wind populates the flow cache (Native)', windyFlow > 1, `flow=${windyFlow.toFixed(2)}`);
+  e.updateWind('breeze', { vx: 0 });
+  check('v1.78: updateWind drops the stale flow cache (Native)', e.fluidFlow('sea').x === 0);
+  step(e, 1);
+  check('v1.78: the cache repopulates after the next step (Native)', e.fluidFlow('sea').x === 0);
+  e.updateWind('breeze', { vx: 6 });
+  step(e, 1);
+  check('v1.78: a restored wind drives the flow again (Native)', e.fluidFlow('sea').x > 1);
+  e.removeWind('breeze');
+  check('v1.78: removeWind drops the stale flow cache (Native)', e.fluidFlow('sea').x === 0);
+  e.addWind({ id: 'breeze', x: 640, y: 355, width: 760, height: 70, vx: 6, vy: 0, power: 1 });
+  step(e, 1);
+  e.clearWinds();
+  check('v1.78: clearWinds drops the stale flow cache (Native)', e.fluidFlow('sea').x === 0);
+}
 /* --- v1.12.8: emitters (twin of the Matter facade) --- */
 {
   const e = new NativeEngine({ enableSleeping: true });

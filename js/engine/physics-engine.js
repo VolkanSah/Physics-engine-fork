@@ -311,7 +311,7 @@ const num = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
 export const BODY_KINDS = ['circle', 'rect', 'polygon'];
 
 /** PhysicsEngine core version — the single source of truth for the core. */
-export const VERSION = '1.13.7';
+export const VERSION = '1.13.8';
 
 /* ============================================================================
    Backends (1.11.0) — the solver behind this API is pluggable.
@@ -1783,6 +1783,7 @@ export class PhysicsEngine {
   addWind(partial = {}) {
     const rec = this._windRecord(partial);
     this._winds.set(rec.id, rec);
+    this._fluidFlow.clear(); // 1.78 (audit 17): a wind change makes every cached effective flow stale
     return { ...rec };
   }
   _windRecord(partial = {}) {
@@ -1803,10 +1804,18 @@ export class PhysicsEngine {
     if (!cur) return null;
     const rec = this._windRecord({ ...cur, ...patch, id });
     this._winds.set(id, rec);
+    this._fluidFlow.clear(); // 1.78 (audit 17): see addWind
     return { ...rec };
   }
-  removeWind(id) { return this._winds.delete(id); }
-  clearWinds() { this._winds.clear(); }
+  removeWind(id) {
+    const ok = this._winds.delete(id);
+    if (ok) this._fluidFlow.clear(); // 1.78 (audit 17): see addWind
+    return ok;
+  }
+  clearWinds() {
+    this._winds.clear();
+    this._fluidFlow.clear(); // 1.78 (audit 17): see addWind
+  }
   windById(id) { const w = this._winds.get(id); return w ? { ...w } : null; }
   /** All wind regions (copies), in insertion order. */
   winds() { return [...this._winds.values()].map((w) => ({ ...w })); }

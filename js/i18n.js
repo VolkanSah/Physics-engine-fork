@@ -228,7 +228,7 @@ const DICT = {
   'hub.whatsnew': ['本版更新', "What's New"],
   'hub.whatsnew.b1': ['导入超限重力会弹提示：说明会钳制到上限，确认后继续，取消就中止导入，场景原样不动', 'Importing out-of-range gravity now prompts: it explains the value will be clamped to the limit, continues on confirm, and aborts on cancel with the scene left alone'],
   'hub.whatsnew.b2': ['场景库和自动保存里的超限重力也不再丢弃，加载时直接钳制；钳制后的值同步到面板和场景数据', 'Library entries and autosaves with out-of-range gravity are no longer discarded — they load clamped, and the clamped value is synced to the panel and scene data'],
-  'hub.whatsnew.b3': ['全量测试 908 项通过；引擎 1.13.7；钳制后物理结果与原场景不同，老回放逐位复现会变；导入 |重力| > 3 的场景不再直接拒绝，改为提示并钳制到上限、用户确认后继续', 'All 908 checks pass; engine 1.13.7; clamping changes physics results vs the original scene, so old replays may change bit-exactly; imported scenes with |gravity| over 3 are no longer rejected outright — they prompt and clamp to the limit, continuing after the user confirms'],
+  'hub.whatsnew.b3': ['全量测试 920 项通过；引擎 1.13.8；风场改动现在会让 fluidFlow 缓存失效，旧回放不受影响', 'All 920 checks pass; engine 1.13.8; wind edits now invalidate the fluidFlow cache; old replays unaffected'],
   'hub.rel.now': ['刚刚', 'just now'],
   'hub.rel.min': ['{n} 分钟前', '{n} min ago'],
   'hub.rel.hour': ['{n} 小时前', '{n} hr ago'],
